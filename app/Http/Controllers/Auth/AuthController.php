@@ -11,7 +11,7 @@ class AuthController extends \BaseController
 
         if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $this->view('auth/login', [
-                'title' => 'Login - AIS'
+                'title' => 'Login - KIG Technologies | AIS'
             ]);
             return;
         }
@@ -21,7 +21,7 @@ class AuthController extends \BaseController
 
         if ($identifier === '' || $password === '') {
             $this->view('auth/login', [
-                'title' => 'Login - AIS',
+                'title' => 'Login - KIG Technologies | AIS',
                 'error' => 'Please enter your username/email and password.'
             ]);
             return;
@@ -46,21 +46,29 @@ class AuthController extends \BaseController
 
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            if (
-                !$user ||
-                !password_verify($password, $user['password'])
-            ) {
+            // Check if account exists
+            if (!$user) {
                 $this->view('auth/login', [
-                    'title' => 'Login - AIS',
-                    'error' => 'Invalid username/email or password.'
+                    'title' => 'Login - KIG Technologies | AIS',
+                    'error' => 'Account not found. Please check your username/email.'
                 ]);
                 return;
             }
 
+            // Check password
+            if (!password_verify($password, $user['password'])) {
+                $this->view('auth/login', [
+                    'title' => 'Login - KIG Technologies | AIS',
+                    'error' => 'Username or password was incorrect. Please try again.'
+                ]);
+                return;
+            }
+
+            // Check account status
             if ($user['account_status'] !== 'active') {
                 $this->view('auth/login', [
-                    'title' => 'Login - AIS',
-                    'error' => 'Your account is not active.'
+                    'title' => 'Login - KIG Technologies | AIS',
+                    'error' => 'Your account is not active. Please contact the administrator.'
                 ]);
                 return;
             }
@@ -79,7 +87,7 @@ class AuthController extends \BaseController
             error_log($e->getMessage());
 
             $this->view('auth/login', [
-                'title' => 'Login - AIS',
+                'title' => 'Login - KIG Technologies | AIS',
                 'error' => 'Something went wrong. Please try again.'
             ]);
         }
