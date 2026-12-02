@@ -1,0 +1,288 @@
+
+<?php
+
+
+class PaymentController extends \BaseController
+{
+    private \Payment $paymentModel;
+
+    public function __construct()
+    {
+        $this->paymentModel = new \Payment();
+    }
+
+    // Display Payments
+    public function index(): void
+    {
+        $payments = $this->paymentModel->getAll();
+
+        $this->view('payments/index', [
+            'title' => 'Payment Management',
+            'payments' => $payments
+        ]);
+    }
+
+    // Add Payment Page
+    public function create(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        // Generate a one-time payment submission token
+        $paymentToken = bin2hex(random_bytes(32));
+
+        $_SESSION['payment_create_token'] = $paymentToken;
+
+        $assessments = $this->paymentModel->getAssessments();
+
+        $this->view('payments/create', [
+            'title' => 'Add Payment',
+            'assessments' => $assessments,
+            'paymentToken' => $paymentToken
+        ]);
+    }
+
+    // Store Payment
+    public function store(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        // Validate one-time submission token
+        $submittedToken = $_POST['payment_token'] ?? '';
+        $sessionToken = $_SESSION['payment_create_token'] ?? '';
+
+        if (
+            !is_string($submittedToken) ||
+            !is_string($sessionToken) ||
+            $submittedToken === '' ||
+            $sessionToken === '' ||
+            !hash_equals($sessionToken, $submittedToken)
+        ) {
+            http_response_code(409);
+            exit(
+                'Duplicate or invalid payment submission. ' .
+                'Please open the Add Payment page again.'
+            );
+        }
+
+        $data = $this->getFormData();
+
+        if ($data['assessment_id'] <= 0) {
+            echo "Invalid payment: Please select an assessment.";
+            return;
+        }
+
+        if (
+            !is_numeric($data['cash_received']) ||
+            (float) $data['cash_received'] <= 0 ||
+            (float) $data['cash_received'] > 9999999999.99
+        ) {
+            echo "Invalid payment: Please enter a valid cash amount.";
+            return;
+        }
+
+        $remainingBalance = $this->paymentModel->getRemainingBalance(
+            $data['assessment_id']
+        );
+
+        if ($remainingBalance === null || $remainingBalance <= 0) {
+            echo "Invalid payment: No remaining balance found.";
+            return;
+        }
+
+        // Calculate using cents to avoid floating-point errors
+        $balanceCents = (int) round($remainingBalance * 100);
+        $cashCents = (int) round((float) $data['cash_received'] * 100);
+
+        $appliedCents = min($cashCents, $balanceCents);
+        $changeCents = max(0, $cashCents - $appliedCents);
+
+        $data['amount_paid'] = $appliedCents / 100;
+        $data['cash_received'] = $cashCents / 100;
+        $data['change_amount'] = $changeCents / 100;
+
+        if (!$this->validate($data)) {
+            echo "Invalid payment information. Please check all required fields.";
+            return;
+        }
+
+        try {
+            // Consume token before saving to prevent duplicate submission
+            unset($_SESSION['payment_create_token']);
+
+            // Save the session change before database insertion
+            session_write_close();
+
+            $saved = $this->paymentModel->create($data);
+
+            if (!$saved) {
+                http_response_code(500);
+                exit('Unable to save payment. Please try again.');
+            }
+
+            header('Location: /AIS/payments');
+            exit;
+
+        } catch (PDOException $e) {
+            http_response_code(500);
+            echo '<h3>Unable to Save Payment</h3>';
+            echo '<p>Please check the payment reference and database.</p>';
+            echo '<pre>' . htmlspecialchars($e->getMessage()) . '</pre>';
+        }
+    }
+
+    // Edit Payment Page
+    public function edit(): void
+    {
+        $id = (int) ($_GET['id'] ?? 0);
+
+        $payment = $this->paymentModel->find($id);
+
+        if (!$payment) {
+            header('Location: /AIS/payments');
+            exit;
+        }
+
+        $assessments = $this->paymentModel->getAssessments();
+
+        $this->view('payments/edit', [
+            'title' => 'Edit Payment',
+            'payment' => $payment,
+            'assessments' => $assessments
+        ]);
+    }
+
+    // Update Payment
+
+// Update Payment
+public function update(): void
+{
+    $id = (int) ($_GET['id'] ?? 0);
+
+    $existingPayment = $this->paymentModel->find($id);
+
+    if ($id <= 0 || !$existingPayment) {
+        header('Location: /AIS/payments');
+        exit;
+    }
+
+    $paymentDateInput = trim($_POST['payment_date'] ?? '');
+
+    $date = DateTime::createFromFormat(
+        'Y-m-d\TH:i',
+        $paymentDateInput
+    );
+
+    if (!$date || $date->format('Y-m-d\TH:i') !== $paymentDateInput) {
+        echo "Invalid payment date.";
+        return;
+    }
+
+    $data = [
+        'assessment_id' => (int) ($_POST['assessment_id'] ?? 0),
+        'amount_paid' => trim($_POST['amount_paid'] ?? ''),
+        'cash_received' => $existingPayment['cash_received'],
+        'change_amount' => $existingPayment['change_amount'],
+        'payment_reference' => trim(
+            $_POST['payment_reference'] ?? ''
+        ) ?: $existingPayment['payment_reference'],
+        'payment_date' => $date->format('Y-m-d H:i:s'),
+        'payment_method' => trim($_POST['payment_method'] ?? '')
+    ];
+
+    if (!$this->validate($data)) {
+        echo "Invalid payment information.";
+        return;
+    }
+
+    $remainingBalance = $this->paymentModel->getRemainingBalance(
+        $data['assessment_id'],
+        $id
+    );
+
+    if (
+        $remainingBalance === null ||
+        (float) $data['amount_paid'] > $remainingBalance
+    ) {
+        echo "Invalid payment: Amount exceeds the remaining balance.";
+        return;
+    }
+
+    try {
+        $updated = $this->paymentModel->update($id, $data);
+
+        if (!$updated) {
+            echo "Unable to update payment.";
+            return;
+        }
+
+        header('Location: /AIS/payments');
+        exit;
+
+    } catch (PDOException $e) {
+        http_response_code(500);
+        echo '<h3>Unable to Update Payment</h3>';
+        echo '<pre>' . htmlspecialchars($e->getMessage()) . '</pre>';
+    }
+}
+
+
+    // Delete Payment
+    public function delete(): void
+    {
+        $id = (int) ($_POST['payment_id'] ?? 0);
+
+        if ($id > 0) {
+            $this->paymentModel->delete($id);
+        }
+
+        header('Location: /AIS/payments');
+        exit;
+    }
+
+    // Get Form Data
+    private function getFormData(): array
+    {
+        return [
+            'assessment_id' => (int) ($_POST['assessment_id'] ?? 0),
+            'amount_paid' => trim($_POST['amount_paid'] ?? ''),
+            'cash_received' => trim($_POST['cash_received'] ?? ''),
+            'change_amount' => 0,
+            'payment_reference' => trim($_POST['payment_reference'] ?? '') ?: null,
+            'payment_method' => trim($_POST['payment_method'] ?? '')
+        ];
+    }
+
+    // Validate Form Data
+    private function validate(array $data): bool
+    {
+        if ($data['assessment_id'] <= 0) {
+            return false;
+        }
+
+        if (
+            !is_numeric($data['amount_paid']) ||
+            (float) $data['amount_paid'] <= 0 ||
+            (float) $data['amount_paid'] > 9999999999.99
+        ) {
+            return false;
+        }
+
+        if (
+            !is_numeric($data['cash_received']) ||
+            (float) $data['cash_received'] <= 0 ||
+            (float) $data['cash_received'] > 9999999999.99
+        ) {
+            return false;
+        }
+
+        if ($data['payment_method'] === '') {
+            return false;
+        }
+
+        return true;
+    }
+}

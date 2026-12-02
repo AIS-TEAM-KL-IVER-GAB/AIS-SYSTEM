@@ -1,0 +1,187 @@
+
+<?php
+
+
+class CurriculumController extends \BaseController
+{
+    private \Curriculum $curriculum;
+
+    public function __construct()
+    {
+        $this->curriculum = new \Curriculum();
+    }
+
+    // Display all curriculum records
+    public function index(): void
+    {
+        $curriculums = $this->curriculum->getAll();
+
+        $this->view('curriculum/index', [
+            'title' => 'Curriculum Management - AIS',
+            'curriculums' => $curriculums
+        ]);
+    }
+
+    // Display create form
+    public function create(): void
+    {
+        $programs = $this->curriculum->getPrograms();
+        $subjects = $this->curriculum->getSubjects();
+
+        $this->view('curriculum/create', [
+            'title' => 'Add Curriculum - AIS',
+            'programs' => $programs,
+            'subjects' => $subjects
+        ]);
+    }
+
+    // Save new curriculum record
+    public function store(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/curriculum');
+            exit;
+        }
+
+        $data = $this->getFormData();
+
+        if (!$this->validate($data)) {
+            die('Please complete all required fields with valid information.');
+        }
+
+        if (
+            $this->curriculum->exists(
+                $data['program_id'],
+                $data['subject_id'],
+                $data['year_level'],
+                $data['semester_name']
+            )
+        ) {
+            die('This subject is already assigned to the selected program, year level, and semester.');
+        }
+
+        try {
+            $this->curriculum->create($data);
+
+            header('Location: /AIS/curriculum');
+            exit;
+        } catch (PDOException $e) {
+            error_log($e->getMessage());
+            die('Unable to save curriculum record. Please check the information.');
+        }
+    }
+
+    // Display edit form
+    public function edit(int $id): void
+    {
+        $curriculum = $this->curriculum->find($id);
+
+        if (!$curriculum) {
+            http_response_code(404);
+            echo 'Curriculum record not found.';
+            return;
+        }
+
+        $programs = $this->curriculum->getPrograms();
+        $subjects = $this->curriculum->getSubjects();
+
+        $this->view('curriculum/edit', [
+            'title' => 'Edit Curriculum - AIS',
+            'curriculum' => $curriculum,
+            'programs' => $programs,
+            'subjects' => $subjects
+        ]);
+    }
+
+    // Update curriculum record
+    public function update(int $id): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/curriculum');
+            exit;
+        }
+
+        $curriculum = $this->curriculum->find($id);
+
+        if (!$curriculum) {
+            http_response_code(404);
+            echo 'Curriculum record not found.';
+            return;
+        }
+
+        $data = $this->getFormData();
+
+        if (!$this->validate($data)) {
+            die('Please complete all required fields with valid information.');
+        }
+
+        if (
+            $this->curriculum->exists(
+                $data['program_id'],
+                $data['subject_id'],
+                $data['year_level'],
+                $data['semester_name'],
+                $id
+            )
+        ) {
+            die('This subject is already assigned to the selected program, year level, and semester.');
+        }
+
+        try {
+            $this->curriculum->update($id, $data);
+
+            header('Location: /AIS/curriculum');
+            exit;
+        } catch (PDOException $e) {
+            error_log($e->getMessage());
+            die('Unable to update curriculum record. Please try again.');
+        }
+    }
+
+    // Delete curriculum record
+    public function delete(int $id): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/curriculum');
+            exit;
+        }
+
+        try {
+            $this->curriculum->delete($id);
+
+            header('Location: /AIS/curriculum');
+            exit;
+        } catch (PDOException $e) {
+            error_log($e->getMessage());
+            die('Unable to delete curriculum record. It may be in use.');
+        }
+    }
+
+    // Read submitted form data
+    private function getFormData(): array
+    {
+        return [
+            'program_id' => (int) ($_POST['program_id'] ?? 0),
+            'subject_id' => (int) ($_POST['subject_id'] ?? 0),
+            'year_level' => (int) ($_POST['year_level'] ?? 0),
+            'semester_name' => trim($_POST['semester_name'] ?? '')
+        ];
+    }
+
+    // Validate submitted form data
+    private function validate(array $data): bool
+    {
+        $validSemesters = [
+            '1st Semester',
+            '2nd Semester',
+            'Summer'
+        ];
+
+        return
+            $data['program_id'] > 0 &&
+            $data['subject_id'] > 0 &&
+            $data['year_level'] >= 1 &&
+            $data['year_level'] <= 5 &&
+            in_array($data['semester_name'], $validSemesters, true);
+    }
+}

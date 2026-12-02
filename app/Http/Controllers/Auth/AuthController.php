@@ -1,0 +1,115 @@
+
+<?php
+
+class AuthController extends \BaseController
+{
+    public function login(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+            $this->view('auth/login', [
+                'title' => 'Login - AIS'
+            ]);
+            return;
+        }
+
+        $identifier = trim($_POST['email'] ?? '');
+        $password = $_POST['password'] ?? '';
+
+        if ($identifier === '' || $password === '') {
+            $this->view('auth/login', [
+                'title' => 'Login - AIS',
+                'error' => 'Please enter your username/email and password.'
+            ]);
+            return;
+        }
+
+        try {
+            $db = \Database::connect();
+
+            $sql = "SELECT user_id, role_id, username, email,
+                           password, account_status
+                    FROM users
+                    WHERE username = :username
+                       OR email = :email
+                    LIMIT 1";
+
+            $stmt = $db->prepare($sql);
+
+            $stmt->execute([
+                ':username' => $identifier,
+                ':email' => $identifier
+            ]);
+
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (
+                !$user ||
+                !password_verify($password, $user['password'])
+            ) {
+                $this->view('auth/login', [
+                    'title' => 'Login - AIS',
+                    'error' => 'Invalid username/email or password.'
+                ]);
+                return;
+            }
+
+            if ($user['account_status'] !== 'active') {
+                $this->view('auth/login', [
+                    'title' => 'Login - AIS',
+                    'error' => 'Your account is not active.'
+                ]);
+                return;
+            }
+
+            session_regenerate_id(true);
+
+            $_SESSION['user_id'] = (int) $user['user_id'];
+            $_SESSION['role_id'] = (int) $user['role_id'];
+            $_SESSION['username'] = $user['username'];
+            $_SESSION['email'] = $user['email'];
+
+            header('Location: /AIS/dashboard');
+            exit;
+
+        } catch (PDOException $e) {
+            error_log($e->getMessage());
+
+            $this->view('auth/login', [
+                'title' => 'Login - AIS',
+                'error' => 'Something went wrong. Please try again.'
+            ]);
+        }
+    }
+
+    public function logout(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        $_SESSION = [];
+
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+
+            setcookie(
+                session_name(),
+                '',
+                time() - 42000,
+                $params['path'],
+                $params['domain'],
+                $params['secure'],
+                $params['httponly']
+            );
+        }
+
+        session_destroy();
+
+        header('Location: /AIS/login');
+        exit;
+    }
+}

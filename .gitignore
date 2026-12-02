@@ -1,0 +1,47 @@
+﻿# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Database files and backups
+*.sql
+*.sql.gz
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.dump
+
+# PHP dependencies
+/vendor/
+
+# Logs and temporary files
+*.log
+/tmp/
+/temp/
+
+# User uploads and private files
+/public/uploads/
+/uploads/
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration
+config.local.php
+database.local.php
+
+
+# Private application configuration
+/config/config.php
+/config.php.bak
+
+# Allow database structure only
+!database/schema.sql
+
+# Local PHP runtime
+/tools/php/
