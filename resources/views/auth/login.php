@@ -12,8 +12,17 @@
         <p>Please log in to your AIS account.</p>
 
         <?php if (!empty($error)): ?>
-            <div class="error-message">
-                <?= htmlspecialchars($error) ?>
+            <div
+                class="error-message"
+                role="alert"
+                aria-live="assertive"
+            >
+                <span class="error-icon">&#9888;</span>
+                <?= htmlspecialchars(
+                    $error,
+                    ENT_QUOTES,
+                    'UTF-8'
+                ) ?>
             </div>
         <?php endif; ?>
 
@@ -21,22 +30,26 @@
 
             <div class="form-group">
                 <label for="email">Username or Email Address</label>
+
                 <input
                     type="text"
                     id="email"
                     name="email"
                     placeholder="Enter your username or email"
+                    autocomplete="username"
                     required
                 >
             </div>
 
             <div class="form-group">
                 <label for="password">Password</label>
+
                 <input
                     type="password"
                     id="password"
                     name="password"
                     placeholder="Enter your password"
+                    autocomplete="current-password"
                     required
                 >
             </div>
@@ -55,7 +68,7 @@
         </form>
 
         <p class="login-footer">
-            Academic Information System
+            KIG Technologies | Academic Information System
         </p>
 
     </div>
