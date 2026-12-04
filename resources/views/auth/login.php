@@ -55,8 +55,13 @@
         </form>
 
         <p class="login-footer">
-            Academic Information System
-        </p>
+    New applicant?
+    <a href="/AIS/register">Create an account</a>
+</p>
+
+<p class="login-footer">
+    Academic Information System
+</p>
 
     </div>
 

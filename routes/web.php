@@ -9,6 +9,7 @@ $router = new \Router();
 
 $homeController = new \HomeController();
 $authController = new \AuthController();
+$applicantRegistrationController = new \ApplicantRegistrationController();
 $dashboardController = new \DashboardController();
 
 $studentController = new \StudentController();
@@ -17,6 +18,12 @@ $departmentController = new \DepartmentController();
 $programController = new \ProgramController();
 $subjectController = new \SubjectController();
 $curriculumController = new \CurriculumController();
+
+
+$applicantPortalController = new \ApplicantPortalController();
+$applicantProfileController = new \ApplicantProfileController();
+$applicantApplicationController = new \ApplicantApplicationController();
+$applicantDocumentController = new \ApplicantDocumentController();
 
 $classScheduleController = new \ClassScheduleController();
 $academicCalendarController = new \AcademicCalendarController();
@@ -58,6 +65,20 @@ $registerPost = function (
     });
 };
 
+$registerGet('/applicant-portal', [7], function () use ($applicantPortalController) {
+    $applicantPortalController->index();
+});
+
+// APPLICANT PERSONAL INFORMATION
+
+$registerGet('/applicant-portal/profile', [7], function () use ($applicantProfileController) {
+    $applicantProfileController->edit();
+});
+
+$registerPost('/applicant-portal/profile/update', [7], function () use ($applicantProfileController) {
+    $applicantProfileController->update();
+});
+
 // ==========================================
 // PUBLIC ROUTES
 // ==========================================
@@ -76,6 +97,15 @@ $router->get('/login', function () use ($authController) {
 
 $router->post('/login', function () use ($authController) {
     $authController->login();
+});
+
+// Applicant Registration
+$router->get('/register', function () use ($applicantRegistrationController) {
+    $applicantRegistrationController->register();
+});
+
+$router->post('/register', function () use ($applicantRegistrationController) {
+    $applicantRegistrationController->register();
 });
 
 // ==========================================
@@ -664,9 +694,29 @@ $registerGet('/student-portal/enrollments', [5], function () use ($studentPortal
     $studentPortalController->enrollments();
 });
 
+// Submit Student Enrollment Application
+$registerPost('/student-portal/enrollments/apply', [5], function () use ($studentPortalController) {
+    $studentPortalController->applyForEnrollment();
+});
+
+$registerPost('/student-portal/documents/reupload', [5], function () use ($studentPortalController) {
+    $studentPortalController->reuploadDocument();
+});
+
 // My Grades
 $registerGet('/student-portal/grades', [5], function () use ($studentPortalController) {
     $studentPortalController->grades();
+});
+
+
+// View Applicant Document
+$registerGet('/student-portal/documents/view', [5], function () use ($studentPortalController) {
+    $studentPortalController->viewApplicantDocument();
+});
+
+// Download Applicant Document
+$registerGet('/student-portal/documents/download', [5], function () use ($studentPortalController) {
+    $studentPortalController->downloadApplicantDocument();
 });
 
 
@@ -705,6 +755,91 @@ $registerPost('/student-portal/profile/update', [5], function () use ($studentPo
 $registerGet('/faculty/my-students', [4], function () use ($facultyStudentsController) {
     $facultyStudentsController->index();
 });
+
+
+// ==========================================
+// DOCUMENT REVIEW MANAGEMENT
+// ROLE IDs: 1, 2
+// ==========================================
+
+$registerGet('/document-reviews', [1, 2], function () {
+    (new \DocumentReviewController())->index();
+});
+
+$registerGet('/document-reviews/preview', [1, 2], function () {
+    (new \DocumentReviewController())->preview();
+});
+
+$registerPost('/document-reviews/review', [1, 2], function () {
+    (new \DocumentReviewController())->review();
+});
+
+
+// ==========================================
+// APPLICANT DOCUMENT REVIEW MANAGEMENT
+// ROLE IDs: 1, 2
+// ==========================================
+
+$registerGet('/applicant-document-reviews', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->index();
+});
+
+$registerGet('/applicant-document-reviews/show', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->show();
+});
+
+$registerGet('/applicant-document-reviews/preview', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->preview();
+});
+
+$registerPost('/applicant-document-reviews/review', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->review();
+});
+
+$registerPost('/applicant-document-reviews/return', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->returnForCorrection();
+});
+
+$registerPost('/applicant-document-reviews/approve-application', [1, 2], function () {
+    (new \ApplicantDocumentReviewController())->approveApplication();
+});
+
+// ==========================================
+// APPLICANT APPLICATION
+// ==========================================
+
+$registerGet('/applicant-portal/application/create', [7], function () use ($applicantApplicationController) {
+    $applicantApplicationController->create();
+});
+
+$registerPost('/applicant-portal/application/store', [7], function () use ($applicantApplicationController) {
+    $applicantApplicationController->store();
+});
+
+$registerGet('/applicant-portal/application/show', [7], function () use ($applicantApplicationController) {
+    $applicantApplicationController->show();
+});
+
+$registerPost('/applicant-portal/application/submit', [7], function () use ($applicantApplicationController) {
+    $applicantApplicationController->submit();
+});
+
+$registerGet('/applicant-portal/application/programs', [7], function () use ($applicantApplicationController) {
+    $applicantApplicationController->programs();
+});
+
+// ==========================================
+// APPLICANT DOCUMENT UPLOAD
+// ==========================================
+
+$registerGet('/applicant-portal/application/documents', [7], function () use ($applicantDocumentController) {
+    $applicantDocumentController->index();
+});
+
+$registerPost('/applicant-portal/application/documents/upload', [7], function () use ($applicantDocumentController) {
+    $applicantDocumentController->upload();
+});
+
 
 // ==========================================
 // RETURN ROUTER

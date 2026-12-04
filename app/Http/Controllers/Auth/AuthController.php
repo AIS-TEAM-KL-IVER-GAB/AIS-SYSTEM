@@ -72,8 +72,13 @@ class AuthController extends \BaseController
             $_SESSION['username'] = $user['username'];
             $_SESSION['email'] = $user['email'];
 
-            header('Location: /AIS/dashboard');
-            exit;
+            if ((int) $user['role_id'] === 7) {
+    header('Location: /AIS/applicant-portal');
+} else {
+    header('Location: /AIS/dashboard');
+}
+
+exit;
 
         } catch (PDOException $e) {
             error_log($e->getMessage());

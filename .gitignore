@@ -45,3 +45,8 @@ database.local.php
 
 # Local PHP runtime
 /tools/php/
+
+
+# Private student documents and classroom uploads
+/storage/app/*
+!/storage/app/.gitkeep
