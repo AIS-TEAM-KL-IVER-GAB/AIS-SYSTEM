@@ -45,3 +45,6 @@ database.local.php
 
 # Local PHP runtime
 /tools/php/
+
+# Ignore all private applicant document files
+/storage/applicant_documents/**
