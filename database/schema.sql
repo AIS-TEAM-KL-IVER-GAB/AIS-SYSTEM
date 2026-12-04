@@ -16,18 +16,9 @@
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 
 --
--- Current Database: `ais_db`
---
-
-CREATE DATABASE /*!32312 IF NOT EXISTS*/ `ais_db` /*!40100 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci */;
-
-USE `ais_db`;
-
---
 -- Table structure for table `academic_calendar`
 --
 
-DROP TABLE IF EXISTS `academic_calendar`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `academic_calendar` (
@@ -47,10 +38,122 @@ CREATE TABLE `academic_calendar` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `applicant_applications`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `applicant_applications` (
+  `application_id` int(11) NOT NULL AUTO_INCREMENT,
+  `applicant_id` int(11) NOT NULL,
+  `department_id` int(11) NOT NULL,
+  `program_id` int(11) NOT NULL,
+  `applicant_type` enum('first_year','transferee') NOT NULL DEFAULT 'first_year',
+  `application_number` varchar(50) NOT NULL,
+  `application_status` enum('draft','submitted','under_review','returned','approved','rejected') NOT NULL DEFAULT 'draft',
+  `submitted_at` timestamp NULL DEFAULT NULL,
+  `reviewed_by` int(11) DEFAULT NULL,
+  `reviewed_at` timestamp NULL DEFAULT NULL,
+  `remarks` text DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NULL DEFAULT NULL ON UPDATE current_timestamp(),
+  PRIMARY KEY (`application_id`),
+  UNIQUE KEY `uq_application_number` (`application_number`),
+  KEY `idx_applicant_applications_applicant` (`applicant_id`),
+  KEY `idx_applicant_applications_department` (`department_id`),
+  KEY `idx_applicant_applications_program` (`program_id`),
+  KEY `idx_applicant_applications_status` (`application_status`),
+  KEY `idx_applicant_applications_reviewer` (`reviewed_by`),
+  CONSTRAINT `fk_applications_applicant` FOREIGN KEY (`applicant_id`) REFERENCES `applicant_profiles` (`applicant_id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_applications_department` FOREIGN KEY (`department_id`) REFERENCES `departments` (`department_id`),
+  CONSTRAINT `fk_applications_program` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`),
+  CONSTRAINT `fk_applications_reviewer` FOREIGN KEY (`reviewed_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
+) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `applicant_document_reviews`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `applicant_document_reviews` (
+  `review_id` int(11) NOT NULL AUTO_INCREMENT,
+  `document_id` int(11) NOT NULL,
+  `reviewer_user_id` int(11) NOT NULL,
+  `review_status` enum('approved','rejected') NOT NULL,
+  `remarks` text DEFAULT NULL,
+  `reviewed_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`review_id`),
+  KEY `idx_applicant_reviews_document` (`document_id`),
+  KEY `idx_applicant_reviews_reviewer` (`reviewer_user_id`),
+  CONSTRAINT `fk_applicant_reviews_document` FOREIGN KEY (`document_id`) REFERENCES `applicant_documents` (`document_id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_applicant_reviews_user` FOREIGN KEY (`reviewer_user_id`) REFERENCES `users` (`user_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=10 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `applicant_documents`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `applicant_documents` (
+  `document_id` int(11) NOT NULL AUTO_INCREMENT,
+  `application_id` int(11) NOT NULL,
+  `document_type` enum('birth_certificate','form_138','good_moral','transfer_credentials','id_picture') NOT NULL,
+  `original_filename` varchar(255) NOT NULL,
+  `stored_filename` varchar(255) NOT NULL,
+  `mime_type` varchar(100) NOT NULL,
+  `file_size` bigint(20) NOT NULL,
+  `document_status` enum('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  `uploaded_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`document_id`),
+  KEY `idx_applicant_documents_application` (`application_id`),
+  KEY `idx_applicant_documents_type` (`document_type`),
+  KEY `idx_applicant_documents_status` (`document_status`),
+  CONSTRAINT `fk_applicant_documents_application` FOREIGN KEY (`application_id`) REFERENCES `applicant_applications` (`application_id`) ON DELETE CASCADE
+) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `applicant_profiles`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `applicant_profiles` (
+  `applicant_id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) NOT NULL,
+  `first_name` varchar(100) NOT NULL,
+  `middle_name` varchar(100) DEFAULT NULL,
+  `last_name` varchar(100) NOT NULL,
+  `birth_date` date DEFAULT NULL,
+  `contact_number` varchar(30) DEFAULT NULL,
+  `sex_at_birth` varchar(30) DEFAULT NULL,
+  `birth_place` varchar(150) DEFAULT NULL,
+  `civil_status` varchar(50) DEFAULT NULL,
+  `citizenship` varchar(100) DEFAULT NULL,
+  `religion` varchar(100) DEFAULT NULL,
+  `region` varchar(100) DEFAULT NULL,
+  `province` varchar(100) DEFAULT NULL,
+  `city` varchar(100) DEFAULT NULL,
+  `barangay` varchar(100) DEFAULT NULL,
+  `house_lot_no` varchar(100) DEFAULT NULL,
+  `street` varchar(150) DEFAULT NULL,
+  `zip_code` varchar(20) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NULL DEFAULT NULL ON UPDATE current_timestamp(),
+  PRIMARY KEY (`applicant_id`),
+  UNIQUE KEY `uq_applicant_profiles_user` (`user_id`),
+  CONSTRAINT `fk_applicant_profiles_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON DELETE CASCADE
+) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `assessments`
 --
 
-DROP TABLE IF EXISTS `assessments`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `assessments` (
@@ -69,7 +172,6 @@ CREATE TABLE `assessments` (
 -- Table structure for table `attendance`
 --
 
-DROP TABLE IF EXISTS `attendance`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `attendance` (
@@ -88,7 +190,6 @@ CREATE TABLE `attendance` (
 -- Table structure for table `audit_logs`
 --
 
-DROP TABLE IF EXISTS `audit_logs`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `audit_logs` (
@@ -109,7 +210,6 @@ CREATE TABLE `audit_logs` (
 -- Table structure for table `class_schedule_days`
 --
 
-DROP TABLE IF EXISTS `class_schedule_days`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `class_schedule_days` (
@@ -125,7 +225,6 @@ CREATE TABLE `class_schedule_days` (
 -- Table structure for table `class_schedules`
 --
 
-DROP TABLE IF EXISTS `class_schedules`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `class_schedules` (
@@ -144,14 +243,13 @@ CREATE TABLE `class_schedules` (
   CONSTRAINT `class_schedules_ibfk_1` FOREIGN KEY (`section_id`) REFERENCES `sections` (`section_id`),
   CONSTRAINT `class_schedules_ibfk_2` FOREIGN KEY (`subject_id`) REFERENCES `subjects` (`subject_id`),
   CONSTRAINT `class_schedules_ibfk_3` FOREIGN KEY (`faculty_id`) REFERENCES `faculty` (`faculty_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=12 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `curriculum`
 --
 
-DROP TABLE IF EXISTS `curriculum`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `curriculum` (
@@ -165,14 +263,13 @@ CREATE TABLE `curriculum` (
   KEY `subject_id` (`subject_id`),
   CONSTRAINT `curriculum_ibfk_1` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`),
   CONSTRAINT `curriculum_ibfk_2` FOREIGN KEY (`subject_id`) REFERENCES `subjects` (`subject_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=18 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `departments`
 --
 
-DROP TABLE IF EXISTS `departments`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `departments` (
@@ -187,10 +284,30 @@ CREATE TABLE `departments` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `document_reviews`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `document_reviews` (
+  `review_id` int(11) NOT NULL AUTO_INCREMENT,
+  `document_id` int(11) NOT NULL,
+  `reviewer_user_id` int(11) NOT NULL,
+  `review_status` enum('approved','rejected') NOT NULL,
+  `remarks` text DEFAULT NULL,
+  `reviewed_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`review_id`),
+  KEY `idx_document_reviews_document` (`document_id`),
+  KEY `idx_document_reviews_reviewer` (`reviewer_user_id`),
+  CONSTRAINT `fk_document_reviews_document` FOREIGN KEY (`document_id`) REFERENCES `student_documents` (`document_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_document_reviews_user` FOREIGN KEY (`reviewer_user_id`) REFERENCES `users` (`user_id`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `enrollment_details`
 --
 
-DROP TABLE IF EXISTS `enrollment_details`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `enrollment_details` (
@@ -202,38 +319,39 @@ CREATE TABLE `enrollment_details` (
   KEY `subject_id` (`subject_id`),
   CONSTRAINT `enrollment_details_ibfk_1` FOREIGN KEY (`enrollment_id`) REFERENCES `enrollments` (`enrollment_id`),
   CONSTRAINT `enrollment_details_ibfk_2` FOREIGN KEY (`subject_id`) REFERENCES `subjects` (`subject_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=23 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=34 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `enrollments`
 --
 
-DROP TABLE IF EXISTS `enrollments`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `enrollments` (
   `enrollment_id` int(11) NOT NULL AUTO_INCREMENT,
   `student_id` int(11) NOT NULL,
+  `source_application_id` int(11) DEFAULT NULL,
   `section_id` int(11) NOT NULL,
   `semester_id` int(11) NOT NULL,
   `enrollment_date` timestamp NOT NULL DEFAULT current_timestamp(),
   `enrollment_status` enum('pending','approved','rejected','cancelled') DEFAULT 'pending',
   PRIMARY KEY (`enrollment_id`),
   UNIQUE KEY `student_id` (`student_id`,`semester_id`),
+  UNIQUE KEY `uq_enrollments_source_application` (`source_application_id`),
   KEY `section_id` (`section_id`),
   KEY `semester_id` (`semester_id`),
   CONSTRAINT `enrollments_ibfk_1` FOREIGN KEY (`student_id`) REFERENCES `students` (`student_id`),
   CONSTRAINT `enrollments_ibfk_2` FOREIGN KEY (`section_id`) REFERENCES `sections` (`section_id`),
-  CONSTRAINT `enrollments_ibfk_3` FOREIGN KEY (`semester_id`) REFERENCES `semesters` (`semester_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=24 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+  CONSTRAINT `enrollments_ibfk_3` FOREIGN KEY (`semester_id`) REFERENCES `semesters` (`semester_id`),
+  CONSTRAINT `fk_enrollments_source_application` FOREIGN KEY (`source_application_id`) REFERENCES `applicant_applications` (`application_id`) ON UPDATE CASCADE
+) ENGINE=InnoDB AUTO_INCREMENT=26 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `faculty`
 --
 
-DROP TABLE IF EXISTS `faculty`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `faculty` (
@@ -260,7 +378,6 @@ CREATE TABLE `faculty` (
 -- Table structure for table `grades`
 --
 
-DROP TABLE IF EXISTS `grades`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `grades` (
@@ -283,7 +400,6 @@ CREATE TABLE `grades` (
 -- Table structure for table `payments`
 --
 
-DROP TABLE IF EXISTS `payments`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `payments` (
@@ -308,7 +424,6 @@ CREATE TABLE `payments` (
 -- Table structure for table `programs`
 --
 
-DROP TABLE IF EXISTS `programs`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `programs` (
@@ -329,7 +444,6 @@ CREATE TABLE `programs` (
 -- Table structure for table `roles`
 --
 
-DROP TABLE IF EXISTS `roles`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `roles` (
@@ -339,14 +453,13 @@ CREATE TABLE `roles` (
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`role_id`),
   UNIQUE KEY `role_name` (`role_name`)
-) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=36 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `school_years`
 --
 
-DROP TABLE IF EXISTS `school_years`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `school_years` (
@@ -364,7 +477,6 @@ CREATE TABLE `school_years` (
 -- Table structure for table `sections`
 --
 
-DROP TABLE IF EXISTS `sections`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `sections` (
@@ -383,14 +495,13 @@ CREATE TABLE `sections` (
   CONSTRAINT `sections_ibfk_1` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`),
   CONSTRAINT `sections_ibfk_2` FOREIGN KEY (`school_year_id`) REFERENCES `school_years` (`school_year_id`),
   CONSTRAINT `sections_ibfk_3` FOREIGN KEY (`semester_id`) REFERENCES `semesters` (`semester_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=6 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `semesters`
 --
 
-DROP TABLE IF EXISTS `semesters`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `semesters` (
@@ -407,10 +518,33 @@ CREATE TABLE `semesters` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `student_documents`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `student_documents` (
+  `document_id` int(11) NOT NULL AUTO_INCREMENT,
+  `enrollment_id` int(11) NOT NULL,
+  `document_type` enum('birth_certificate','form_138','good_moral','transfer_credentials','id_picture') NOT NULL,
+  `original_filename` varchar(255) NOT NULL,
+  `stored_filename` varchar(255) NOT NULL,
+  `mime_type` varchar(100) NOT NULL,
+  `file_size` int(11) NOT NULL,
+  `document_status` enum('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  `uploaded_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`document_id`),
+  KEY `idx_student_documents_enrollment` (`enrollment_id`),
+  KEY `idx_student_documents_type` (`document_type`),
+  KEY `idx_student_documents_status` (`document_status`),
+  CONSTRAINT `fk_student_documents_enrollment` FOREIGN KEY (`enrollment_id`) REFERENCES `enrollments` (`enrollment_id`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `students`
 --
 
-DROP TABLE IF EXISTS `students`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `students` (
@@ -424,22 +558,36 @@ CREATE TABLE `students` (
   `birth_date` date DEFAULT NULL,
   `email` varchar(150) DEFAULT NULL,
   `contact_number` varchar(30) DEFAULT NULL,
+  `profile_picture` varchar(255) DEFAULT NULL,
   `student_status` enum('regular','irregular','graduated','transferred','inactive') DEFAULT 'regular',
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `sex_at_birth` varchar(30) DEFAULT NULL,
+  `birth_place` varchar(150) DEFAULT NULL,
+  `civil_status` varchar(50) DEFAULT NULL,
+  `sexual_orientation` varchar(100) DEFAULT NULL,
+  `gender_identity` varchar(100) DEFAULT NULL,
+  `citizenship` varchar(100) DEFAULT NULL,
+  `religion` varchar(100) DEFAULT NULL,
+  `region` varchar(150) DEFAULT NULL,
+  `province` varchar(150) DEFAULT NULL,
+  `city` varchar(150) DEFAULT NULL,
+  `barangay` varchar(150) DEFAULT NULL,
+  `house_lot_no` varchar(300) DEFAULT NULL,
+  `street` varchar(150) DEFAULT NULL,
+  `zip_code` varchar(20) DEFAULT NULL,
   PRIMARY KEY (`student_id`),
   UNIQUE KEY `student_number` (`student_number`),
   UNIQUE KEY `user_id` (`user_id`),
   KEY `program_id` (`program_id`),
   CONSTRAINT `students_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`),
   CONSTRAINT `students_ibfk_2` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=24 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `subjects`
 --
 
-DROP TABLE IF EXISTS `subjects`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `subjects` (
@@ -451,14 +599,13 @@ CREATE TABLE `subjects` (
   `status` enum('active','inactive') DEFAULT 'active',
   PRIMARY KEY (`subject_id`),
   UNIQUE KEY `subject_code` (`subject_code`)
-) ENGINE=InnoDB AUTO_INCREMENT=6 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=14 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `users`
 --
 
-DROP TABLE IF EXISTS `users`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `users` (
@@ -474,7 +621,7 @@ CREATE TABLE `users` (
   UNIQUE KEY `email` (`email`),
   KEY `role_id` (`role_id`),
   CONSTRAINT `users_ibfk_1` FOREIGN KEY (`role_id`) REFERENCES `roles` (`role_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -494,4 +641,4 @@ CREATE TABLE `users` (
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-12-01 15:53:56
+-- Dump completed on 2026-12-05  0:55:43
