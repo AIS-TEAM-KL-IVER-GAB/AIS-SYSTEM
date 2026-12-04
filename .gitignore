@@ -50,3 +50,6 @@ database.local.php
 # Private student documents and classroom uploads
 /storage/app/*
 !/storage/app/.gitkeep
+# Private applicant documents
+/storage/applicant_documents/*
+!/storage/applicant_documents/.gitkeep
