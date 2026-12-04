@@ -1,4 +1,5 @@
-﻿# Environment and secrets
+﻿@'
+# Environment and secrets
 .env
 .env.*
 !.env.example
@@ -35,7 +36,6 @@ desktop.ini
 config.local.php
 database.local.php
 
-
 # Private application configuration
 /config/config.php
 /config.php.bak
@@ -46,10 +46,11 @@ database.local.php
 # Local PHP runtime
 /tools/php/
 
-
 # Private student documents and classroom uploads
 /storage/app/*
 !/storage/app/.gitkeep
+
 # Private applicant documents
 /storage/applicant_documents/*
 !/storage/applicant_documents/.gitkeep
+'@ | Set-Content -Path .gitignore
