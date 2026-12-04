@@ -9,6 +9,8 @@ class StudentPortalController extends \BaseController
     private \Assessment $assessmentModel;
     private \Payment $paymentModel;
     private \ClassSchedule $scheduleModel;
+    private \Section $sectionModel;
+    private \StudentDocument $documentModel;
 
     private const PROFILE_REGION = 'Region III - Central Luzon';
     private const PSGC_API = 'https://psgc.cloud/api/v2';
@@ -21,6 +23,9 @@ class StudentPortalController extends \BaseController
         $this->assessmentModel = new \Assessment();
         $this->paymentModel = new \Payment();
         $this->scheduleModel = new \ClassSchedule();
+        $this->sectionModel = new \Section();
+        $this->documentModel = new \StudentDocument();
+        
     }
 
     /*
@@ -122,6 +127,46 @@ class StudentPortalController extends \BaseController
             && $sessionToken !== ''
             && hash_equals($sessionToken, $submittedToken);
     }
+     
+/*
+|--------------------------------------------------------------------------
+| ENROLLMENT AND DOCUMENT CSRF PROTECTION
+|--------------------------------------------------------------------------
+*/
+
+private function getDocumentCsrfToken(): string
+{
+    if (empty($_SESSION['document_csrf_token'])) {
+        $_SESSION['document_csrf_token'] = bin2hex(random_bytes(32));
+    }
+
+    return $_SESSION['document_csrf_token'];
+}
+
+private function validateDocumentCsrfToken(): bool
+{
+    $submittedToken = $_POST['document_csrf_token'] ?? '';
+    $sessionToken = $_SESSION['document_csrf_token'] ?? '';
+
+    return is_string($submittedToken)
+        && is_string($sessionToken)
+        && $sessionToken !== ''
+        && hash_equals($sessionToken, $submittedToken);
+}
+
+private function setEnrollmentMessage(
+    string $message,
+    string $type = 'success'
+): void {
+    $_SESSION['enrollment_message'] = $message;
+    $_SESSION['enrollment_message_type'] = $type;
+}
+
+private function redirectToEnrollments(): void
+{
+    header('Location: /AIS/student-portal/enrollments');
+    exit;
+}
 
     /*
     |--------------------------------------------------------------------------
@@ -722,22 +767,639 @@ class StudentPortalController extends \BaseController
     |--------------------------------------------------------------------------
     */
 
-    public function enrollments(): void
-    {
-        $userId = $this->checkStudentAccess();
 
-        $enrollments = $this->enrollmentModel->getMyEnrollments($userId);
 
-        $this->view('student_portal/enrollments', [
-            'enrollments' => $enrollments
-        ]);
+
+
+public function enrollments(): void
+{
+    $userId = $this->checkStudentAccess();
+
+    $student = $this->studentModel->getMyProfile($userId);
+
+    $enrollments = $this->enrollmentModel->getMyEnrollments($userId);
+
+    /*
+    |--------------------------------------------------------------------------
+    | LOAD DOCUMENTS FOR EACH ENROLLMENT
+    |--------------------------------------------------------------------------
+    |
+    | Applicant admission documents:
+    |   applicant_documents
+    |   applicant_document_reviews
+    |
+    | Legacy enrollment documents:
+    |   student_documents
+    |   document_reviews
+    |
+    */
+
+    foreach ($enrollments as $index => $enrollment) {
+
+        $enrollmentId = (int) ($enrollment['enrollment_id'] ?? 0);
+
+        $applicationId = (int) (
+            $enrollment['source_application_id'] ?? 0
+        );
+
+        if ($applicationId > 0) {
+
+            // Documents submitted during applicant registration.
+            $enrollments[$index]['latest_documents'] =
+                $this->documentModel->getLatestApplicantDocuments(
+                    $applicationId
+                );
+
+            // Applicant document review history.
+            $enrollments[$index]['document_history'] =
+                $this->documentModel->getApplicantDocumentHistory(
+                    $applicationId
+                );
+
+            $enrollments[$index]['document_source'] = 'applicant';
+
+        } else {
+
+            // Preserve the existing student enrollment document workflow.
+            $enrollments[$index]['latest_documents'] =
+                $this->documentModel->getLatestDocuments(
+                    $enrollmentId
+                );
+
+            $enrollments[$index]['document_history'] =
+                $this->documentModel->getDocumentHistory(
+                    $enrollmentId
+                );
+
+            $enrollments[$index]['document_source'] = 'student';
+        }
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | AVAILABLE SECTIONS
+    |--------------------------------------------------------------------------
+    */
+
+    $availableSections = [];
+
+    if ($student) {
+        $availableSections = $this->sectionModel->getAvailableForStudent(
+            (int) $student['student_id']
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | SESSION MESSAGES
+    |--------------------------------------------------------------------------
+    */
+
+    $message = $_SESSION['enrollment_message'] ?? null;
+
+    $messageType = $_SESSION['enrollment_message_type'] ?? 'success';
+
+    unset(
+        $_SESSION['enrollment_message'],
+        $_SESSION['enrollment_message_type']
+    );
+
+    /*
+    |--------------------------------------------------------------------------
+    | LOAD VIEW
+    |--------------------------------------------------------------------------
+    */
+
+    $this->view('student_portal/enrollments', [
+        'student' => $student,
+        'enrollments' => $enrollments,
+        'availableSections' => $availableSections,
+        'documentCsrfToken' => $this->getDocumentCsrfToken(),
+        'message' => $message,
+        'messageType' => $messageType,
+    ]);
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| STUDENT ENROLLMENT APPLICATION
+|--------------------------------------------------------------------------
+*/
+
+public function applyForEnrollment(): void
+{
+    $userId = $this->checkStudentAccess();
+    $storedPaths = [];
+
+    try {
+        // Validate request method.
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            throw new RuntimeException('Invalid request method.');
+        }
+
+        // Validate CSRF token.
+        if (!$this->validateDocumentCsrfToken()) {
+            throw new RuntimeException(
+                'Your session has expired. Please try again.'
+            );
+        }
+
+        // Resolve student using the logged-in account.
+        $student = $this->studentModel->getMyProfile($userId);
+
+        if (!$student) {
+            throw new RuntimeException(
+                'Student profile not found.'
+            );
+        }
+
+        // Validate selected section.
+        $sectionId = filter_var(
+            $_POST['section_id'] ?? null,
+            FILTER_VALIDATE_INT
+        );
+
+        if (!$sectionId || $sectionId < 1) {
+            throw new RuntimeException(
+                'Please select a valid section.'
+            );
+        }
+
+        // Required document types.
+        $requiredDocuments = [
+            'birth_certificate',
+            'form_138',
+            'good_moral',
+            'transfer_credentials',
+            'id_picture',
+        ];
+
+        if (
+            !isset($_FILES['documents']) ||
+            !is_array($_FILES['documents'])
+        ) {
+            throw new RuntimeException(
+                'Please upload all required documents.'
+            );
+        }
+
+        $fileInput = $_FILES['documents'];
+        $validatedUploads = [];
+
+        $maxFileSize = 5 * 1024 * 1024;
+
+        $mimeExtensions = [
+            'application/pdf' => 'pdf',
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+        ];
+
+        // Validate all files before moving any file.
+        foreach ($requiredDocuments as $type) {
+
+            if (
+                !isset(
+                    $fileInput['name'][$type],
+                    $fileInput['tmp_name'][$type],
+                    $fileInput['error'][$type],
+                    $fileInput['size'][$type]
+                )
+            ) {
+                throw new RuntimeException(
+                    'Missing required document: ' . $type
+                );
+            }
+
+            $originalName = (string) $fileInput['name'][$type];
+            $temporaryPath = (string) $fileInput['tmp_name'][$type];
+            $uploadError = (int) $fileInput['error'][$type];
+            $fileSize = (int) $fileInput['size'][$type];
+
+            if ($uploadError !== UPLOAD_ERR_OK) {
+                throw new RuntimeException(
+                    'There was a problem uploading ' . $type .
+                    '. Please check the file and try again.'
+                );
+            }
+
+            if (
+                $temporaryPath === '' ||
+                !is_uploaded_file($temporaryPath)
+            ) {
+                throw new RuntimeException(
+                    'Invalid uploaded file: ' . $type
+                );
+            }
+
+            if ($fileSize <= 0 || $fileSize > $maxFileSize) {
+                throw new RuntimeException(
+                    'Each document must not exceed 5 MB.'
+                );
+            }
+
+            // Detect actual MIME type.
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+
+            if ($finfo === false) {
+                throw new RuntimeException(
+                    'Unable to validate uploaded files.'
+                );
+            }
+
+            $mimeType = finfo_file($finfo, $temporaryPath);
+            finfo_close($finfo);
+
+           
+
+            if (
+                !is_string($mimeType) ||
+                !isset($mimeExtensions[$mimeType])
+            ) {
+                throw new RuntimeException(
+                    'Only PDF, JPG, JPEG, and PNG files are allowed.'
+                );
+            }
+
+            // ID picture must be an image.
+            if (
+                $type === 'id_picture' &&
+                !in_array($mimeType, [
+                    'image/jpeg',
+                    'image/png'
+                ], true)
+            ) {
+                throw new RuntimeException(
+                    'The ID Picture must be JPG, JPEG, or PNG.'
+                );
+            }
+
+            // Sanitize original filename.
+            $originalName = basename(
+                str_replace('\\', '/', $originalName)
+            );
+
+            $originalName = substr($originalName, 0, 255);
+
+            if ($originalName === '') {
+                throw new RuntimeException(
+                    'Invalid original filename.'
+                );
+            }
+
+            $validatedUploads[$type] = [
+                'temporary_path' => $temporaryPath,
+                'original_filename' => $originalName,
+                'mime_type' => $mimeType,
+                'file_size' => $fileSize,
+                'extension' => $mimeExtensions[$mimeType],
+            ];
+        }
+
+        // Private document storage directory.
+        $storageDirectory = dirname(__DIR__, 4)
+            . '/storage/app/student_documents';
+
+        if (
+            !is_dir($storageDirectory) &&
+            !mkdir($storageDirectory, 0700, true) &&
+            !is_dir($storageDirectory)
+        ) {
+            throw new RuntimeException(
+                'Unable to create private document storage.'
+            );
+        }
+
+        if (!is_writable($storageDirectory)) {
+            throw new RuntimeException(
+                'Private document storage is not writable.'
+            );
+        }
+
+        $documentRecords = [];
+
+        // Move validated files to private storage.
+        foreach ($validatedUploads as $type => $upload) {
+
+            $storedFilename = bin2hex(random_bytes(16))
+                . '.'
+                . $upload['extension'];
+
+            $destination = $storageDirectory
+                . DIRECTORY_SEPARATOR
+                . $storedFilename;
+
+            if (
+                !move_uploaded_file(
+                    $upload['temporary_path'],
+                    $destination
+                )
+            ) {
+                throw new RuntimeException(
+                    'Unable to save one of the uploaded documents.'
+                );
+            }
+
+            $storedPaths[] = $destination;
+
+            $documentRecords[] = [
+                'document_type' => $type,
+                'original_filename' => $upload['original_filename'],
+                'stored_filename' => $storedFilename,
+                'mime_type' => $upload['mime_type'],
+                'file_size' => $upload['file_size'],
+            ];
+        }
+
+        // Create enrollment and all document records
+        // in one database transaction.
+        $enrollmentId = $this->enrollmentModel
+            ->createStudentApplication(
+                (int) $student['student_id'],
+                (int) $sectionId,
+                $documentRecords
+            );
+
+        // Rotate CSRF token after successful submission.
+        unset($_SESSION['document_csrf_token']);
+
+        $this->setEnrollmentMessage(
+            'Your enrollment application and required documents '
+            . 'have been submitted successfully. '
+            . 'Please wait for the Registrar to review your documents.',
+            'success'
+        );
+
+    } catch (Throwable $e) {
+
+        // Remove moved files if the application failed.
+        foreach ($storedPaths as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+
+        error_log(
+            'Student enrollment application error: '
+            . $e->getMessage()
+        );
+
+        $message = $e instanceof RuntimeException
+            ? $e->getMessage()
+            : 'Unable to submit your enrollment application. Please try again.';
+
+        $this->setEnrollmentMessage($message, 'error');
+    }
+
+    $this->redirectToEnrollments();
+}
 
     /*
     |--------------------------------------------------------------------------
     | STUDENT GRADES
     |--------------------------------------------------------------------------
     */
+
+
+
+/*
+|--------------------------------------------------------------------------
+| RE-UPLOAD REJECTED STUDENT DOCUMENT
+|--------------------------------------------------------------------------
+*/
+
+public function reuploadDocument(): void
+{
+    $userId = $this->checkStudentAccess();
+    $storedPath = null;
+
+    try {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            throw new RuntimeException('Invalid request method.');
+        }
+
+        if (!$this->validateDocumentCsrfToken()) {
+            throw new RuntimeException(
+                'Your session has expired. Please try again.'
+            );
+        }
+
+        $documentId = filter_var(
+            $_POST['document_id'] ?? null,
+            FILTER_VALIDATE_INT
+        );
+
+        if (!$documentId || $documentId < 1) {
+            throw new RuntimeException('Invalid document information.');
+        }
+
+        // Verify that the document belongs to the logged-in student.
+        $document = $this->documentModel->findForStudent(
+            (int) $documentId,
+            $userId
+        );
+
+        if (!$document) {
+            throw new RuntimeException('Document not found.');
+        }
+
+        // Only rejected documents may be re-uploaded.
+        if (strtolower($document['document_status']) !== 'rejected') {
+            throw new RuntimeException(
+                'Only rejected documents can be re-uploaded.'
+            );
+        }
+
+        // Do not allow re-upload after the enrollment is no longer pending.
+        if (strtolower($document['enrollment_status']) !== 'pending') {
+            throw new RuntimeException(
+                'Documents can only be re-uploaded while the application is pending.'
+            );
+        }
+
+        $enrollmentId = (int) $document['enrollment_id'];
+        $documentType = $document['document_type'];
+
+        // Verify that this is still the latest upload of this document type.
+        $latestDocuments = $this->documentModel->getLatestDocuments(
+            $enrollmentId
+        );
+
+        $isLatest = false;
+
+        foreach ($latestDocuments as $latest) {
+            if (
+                $latest['document_type'] === $documentType &&
+                (int) $latest['document_id'] === (int) $documentId
+            ) {
+                $isLatest = true;
+                break;
+            }
+        }
+
+        if (!$isLatest) {
+            throw new RuntimeException(
+                'This document has already been replaced. Please refresh the page.'
+            );
+        }
+
+        // Validate uploaded file.
+        if (
+            !isset($_FILES['document_file']) ||
+            !is_array($_FILES['document_file'])
+        ) {
+            throw new RuntimeException('Please select a file to upload.');
+        }
+
+        $file = $_FILES['document_file'];
+
+        $uploadError = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        $temporaryPath = (string) ($file['tmp_name'] ?? '');
+        $originalName = (string) ($file['name'] ?? '');
+        $fileSize = (int) ($file['size'] ?? 0);
+
+        if ($uploadError !== UPLOAD_ERR_OK) {
+            throw new RuntimeException(
+                'There was a problem uploading the document. Please try again.'
+            );
+        }
+
+        if (
+            $temporaryPath === '' ||
+            !is_uploaded_file($temporaryPath)
+        ) {
+            throw new RuntimeException('Invalid uploaded file.');
+        }
+
+        $maxFileSize = 5 * 1024 * 1024;
+
+        if ($fileSize <= 0 || $fileSize > $maxFileSize) {
+            throw new RuntimeException(
+                'The document must not exceed 5 MB.'
+            );
+        }
+
+        $mimeExtensions = [
+            'application/pdf' => 'pdf',
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+        ];
+
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+
+        if ($finfo === false) {
+            throw new RuntimeException(
+                'Unable to validate the uploaded file.'
+            );
+        }
+
+        $mimeType = finfo_file($finfo, $temporaryPath);
+        finfo_close($finfo);
+
+        if (
+            !is_string($mimeType) ||
+            !isset($mimeExtensions[$mimeType])
+        ) {
+            throw new RuntimeException(
+                'Only PDF, JPG, JPEG, and PNG files are allowed.'
+            );
+        }
+
+        // ID pictures must be image files.
+        if (
+            $documentType === 'id_picture' &&
+            !in_array($mimeType, ['image/jpeg', 'image/png'], true)
+        ) {
+            throw new RuntimeException(
+                'The ID Picture must be JPG, JPEG, or PNG.'
+            );
+        }
+
+        $originalName = basename(
+            str_replace('\\', '/', $originalName)
+        );
+
+        $originalName = substr($originalName, 0, 255);
+
+        if ($originalName === '') {
+            throw new RuntimeException('Invalid original filename.');
+        }
+
+        // Use the same private storage directory as the initial upload.
+        $storageDirectory = dirname(__DIR__, 4)
+            . '/storage/app/student_documents';
+
+        if (
+            !is_dir($storageDirectory) &&
+            !mkdir($storageDirectory, 0700, true) &&
+            !is_dir($storageDirectory)
+        ) {
+            throw new RuntimeException(
+                'Unable to create private document storage.'
+            );
+        }
+
+        if (!is_writable($storageDirectory)) {
+            throw new RuntimeException(
+                'Private document storage is not writable.'
+            );
+        }
+
+        $storedFilename = bin2hex(random_bytes(16))
+            . '.'
+            . $mimeExtensions[$mimeType];
+
+        $destination = $storageDirectory
+            . DIRECTORY_SEPARATOR
+            . $storedFilename;
+
+        if (!move_uploaded_file($temporaryPath, $destination)) {
+            throw new RuntimeException(
+                'Unable to save the uploaded document.'
+            );
+        }
+
+        $storedPath = $destination;
+
+        // Create a NEW document record.
+        // The previous rejected upload and review history are preserved.
+        $this->documentModel->create([
+            'enrollment_id' => $enrollmentId,
+            'document_type' => $documentType,
+            'original_filename' => $originalName,
+            'stored_filename' => $storedFilename,
+            'mime_type' => $mimeType,
+            'file_size' => $fileSize,
+        ]);
+
+        unset($_SESSION['document_csrf_token']);
+
+        $this->setEnrollmentMessage(
+            'Your replacement document has been uploaded successfully. '
+            . 'Please wait for the Registrar to review it.',
+            'success'
+        );
+
+    } catch (Throwable $e) {
+
+        if ($storedPath !== null && is_file($storedPath)) {
+            unlink($storedPath);
+        }
+
+        error_log(
+            'Student document re-upload error: '
+            . $e->getMessage()
+        );
+
+        $message = $e instanceof RuntimeException
+            ? $e->getMessage()
+            : 'Unable to re-upload the document. Please try again.';
+
+        $this->setEnrollmentMessage($message, 'error');
+    }
+
+    $this->redirectToEnrollments();
+}
 
     public function grades(): void
     {
@@ -799,5 +1461,149 @@ class StudentPortalController extends \BaseController
         $this->view('student_portal/class_schedule', [
             'schedules' => $schedules
         ]);
+    }
+    /*
+    |--------------------------------------------------------------------------
+    | VIEW / DOWNLOAD APPLICANT DOCUMENTS
+    |--------------------------------------------------------------------------
+    */
+
+    public function viewApplicantDocument(): void
+    {
+        $this->serveApplicantDocument(false);
+    }
+
+    public function downloadApplicantDocument(): void
+    {
+        $this->serveApplicantDocument(true);
+    }
+
+    private function serveApplicantDocument(bool $download): void
+    {
+        // Verify that the logged-in account is a Student.
+        $userId = $this->checkStudentAccess();
+
+        $documentId = filter_input(
+            INPUT_GET,
+            'id',
+            FILTER_VALIDATE_INT
+        );
+
+        if (!$documentId || $documentId <= 0) {
+            http_response_code(404);
+            exit('Document not found.');
+        }
+
+        // Verify document ownership before accessing the private file.
+        $applicantDocumentModel = new \ApplicantDocument();
+
+        $document = $applicantDocumentModel->findOwnedDocument(
+            (int) $documentId,
+            $userId
+        );
+
+        if (!$document) {
+            http_response_code(404);
+            exit('Document not found.');
+        }
+
+        // Applicant documents are stored outside the public directory.
+        $storageDirectory = BASE_PATH . '/storage/applicant_documents';
+
+        $realDirectory = realpath($storageDirectory);
+
+        if ($realDirectory === false) {
+            http_response_code(404);
+            exit('Document file not found.');
+        }
+
+        $storedFilename = (string) $document['stored_filename'];
+
+        // Reject filenames containing directory traversal.
+        if (
+            $storedFilename === '' ||
+            basename($storedFilename) !== $storedFilename
+        ) {
+            http_response_code(404);
+            exit('Document file not found.');
+        }
+
+        $filePath = realpath(
+            $realDirectory . DIRECTORY_SEPARATOR . $storedFilename
+        );
+
+        // Ensure the resolved file remains inside the private directory.
+        if (
+            $filePath === false ||
+            !str_starts_with(
+                $filePath,
+                $realDirectory . DIRECTORY_SEPARATOR
+            ) ||
+            !is_file($filePath) ||
+            !is_readable($filePath)
+        ) {
+            http_response_code(404);
+            exit('Document file not found.');
+        }
+
+        // Verify the actual file MIME type.
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mimeType = $finfo->file($filePath);
+
+        $allowedMimes = [
+            'application/pdf',
+            'image/jpeg',
+            'image/png',
+        ];
+
+        if (!in_array($mimeType, $allowedMimes, true)) {
+            http_response_code(415);
+            exit('Unsupported document type.');
+        }
+
+        $originalFilename = (string) (
+            $document['original_filename'] ?? 'document'
+        );
+
+        $originalFilename = basename(
+            str_replace('\\', '/', $originalFilename)
+        );
+
+        if ($originalFilename === '') {
+            $originalFilename = 'document';
+        }
+
+        // Provide a safe fallback filename for older browsers.
+        $fallbackFilename = preg_replace(
+            '/[^A-Za-z0-9._-]/',
+            '_',
+            $originalFilename
+        );
+
+        if (!$fallbackFilename) {
+            $fallbackFilename = 'document';
+        }
+
+        // Prevent accidental output from corrupting the file response.
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+
+        header('Content-Type: ' . $mimeType);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store, max-age=0');
+        header('Pragma: no-cache');
+
+        header(
+            'Content-Disposition: '
+            . ($download ? 'attachment' : 'inline')
+            . '; filename="' . $fallbackFilename . '"'
+            . "; filename*=UTF-8''" . rawurlencode($originalFilename)
+        );
+
+        header('Content-Length: ' . filesize($filePath));
+
+        readfile($filePath);
+        exit;
     }
 }

@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 $isLoggedIn = isset($_SESSION['user_id']);
+$userRoleId = (int) ($_SESSION['role_id'] ?? 0);
 
 ?>
 
@@ -17,7 +18,11 @@ $isLoggedIn = isset($_SESSION['user_id']);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>
-        <?= htmlspecialchars($title ?? 'AIS - Academic Information System', ENT_QUOTES, 'UTF-8') ?>
+        <?= htmlspecialchars(
+            $title ?? 'AIS - Academic Information System',
+            ENT_QUOTES,
+            'UTF-8'
+        ) ?>
     </title>
 
     <style>
@@ -153,11 +158,46 @@ $isLoggedIn = isset($_SESSION['user_id']);
 
     <?php if ($isLoggedIn): ?>
 
-        <a href="/AIS/dashboard">Dashboard</a>
+        <?php if ($userRoleId === 7): ?>
 
-        <a href="/AIS/about">About</a>
+            <!-- APPLICANT NAVIGATION -->
+            <a href="/AIS/applicant-portal">
+                Applicant Portal
+            </a>
 
-        <form action="/AIS/logout" method="POST" class="logout-form">
+        <?php else: ?>
+
+            <!-- ADMINISTRATIVE AND OTHER USER NAVIGATION -->
+            <a href="/AIS/dashboard">
+                Dashboard
+            </a>
+
+        <?php endif; ?>
+
+        <a href="/AIS/about">
+            About
+        </a>
+
+        <?php if (in_array($userRoleId, [1, 2], true)): ?>
+
+            <!-- STUDENT DOCUMENT REVIEW -->
+            <a href="/AIS/document-reviews">
+                Student Document Review
+            </a>
+
+            <!-- APPLICANT DOCUMENT REVIEW -->
+            <a href="/AIS/applicant-document-reviews">
+                Applicant Document Review
+            </a>
+
+        <?php endif; ?>
+
+        <!-- LOGOUT -->
+        <form
+            action="/AIS/logout"
+            method="POST"
+            class="logout-form"
+        >
             <button type="submit" class="logout-button">
                 Logout
             </button>
@@ -165,8 +205,14 @@ $isLoggedIn = isset($_SESSION['user_id']);
 
     <?php else: ?>
 
-        <a href="/AIS/login">Login</a>
-        <a href="/AIS/about">About</a>
+        <!-- GUEST NAVIGATION -->
+        <a href="/AIS/login">
+            Login
+        </a>
+
+        <a href="/AIS/about">
+            About
+        </a>
 
     <?php endif; ?>
 

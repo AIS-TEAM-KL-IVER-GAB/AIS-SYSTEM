@@ -169,36 +169,61 @@ class EnrollmentController extends \BaseController
         ]);
     }
 
-    public function updateStatus(): void
-    {
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            header('Location: /AIS/enrollments');
-            exit;
-        }
-
-        $id = (int) ($_POST['enrollment_id'] ?? 0);
-        $status = $_POST['enrollment_status'] ?? '';
-
-        $allowedStatuses = ['approved', 'rejected', 'cancelled'];
-
-        if ($id <= 0 || !in_array($status, $allowedStatuses, true)) {
-            header('Location: /AIS/enrollments');
-            exit;
-        }
-
-        try {
-            $this->enrollment->updateStatus($id, $status);
-
-            header('Location: /AIS/enrollments/show?id=' . $id);
-            exit;
-
-        } catch (PDOException $e) {
-            error_log($e->getMessage());
-
-            http_response_code(500);
-            echo "Unable to update enrollment status.";
-        }
+    
+public function updateStatus(): void
+{
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        header('Location: /AIS/enrollments');
+        exit;
     }
+
+    $id = (int) ($_POST['enrollment_id'] ?? 0);
+    $status = $_POST['enrollment_status'] ?? '';
+
+    $allowedStatuses = [
+        'approved',
+        'rejected',
+        'cancelled'
+    ];
+
+    if ($id <= 0 || !in_array($status, $allowedStatuses, true)) {
+        header('Location: /AIS/enrollments');
+        exit;
+    }
+
+    try {
+        $updated = $this->enrollment->updateStatus($id, $status);
+
+        if (!$updated) {
+            throw new RuntimeException(
+                'Unable to update enrollment status.'
+            );
+        }
+
+        header('Location: /AIS/enrollments/show?id=' . $id);
+        exit;
+
+    } catch (RuntimeException $e) {
+        http_response_code(422);
+
+        echo '<h3>Enrollment Approval Not Allowed</h3>';
+        echo '<p>' . htmlspecialchars(
+            $e->getMessage(),
+            ENT_QUOTES,
+            'UTF-8'
+        ) . '</p>';
+        echo '<p><a href="/AIS/enrollments/show?id=' .
+            $id .
+            '">Back to Enrollment</a></p>';
+
+    } catch (PDOException $e) {
+        error_log($e->getMessage());
+
+        http_response_code(500);
+        echo 'A database error occurred while updating enrollment status.';
+    }
+}
+
 
     public function edit(): void
     {

@@ -67,10 +67,14 @@
 
         </form>
 
-        <p class="login-footer">
-            KIG Technologies | Academic Information System
-        </p>
+<p class="login-footer">
+    New applicant?
+    <a href="/AIS/register">Create an account</a>
+</p>
 
+<p class="login-footer">
+    KIG Technologies | Academic Information System
+</p>
     </div>
 
 </section>
