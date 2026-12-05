@@ -1,4 +1,4 @@
-```php
+
 <?php
 
 class CurriculumController extends \BaseController
