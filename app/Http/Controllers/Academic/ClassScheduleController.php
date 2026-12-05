@@ -91,6 +91,14 @@ class ClassScheduleController extends \BaseController
 
         $this->schedule->create($data);
 
+        $this->recordScheduleAudit(
+            'CREATE',
+            $this->buildScheduleDescription(
+                'Created class schedule',
+                $data
+            )
+        );
+
         header('Location: /AIS/class-schedules');
         exit;
     }
@@ -162,6 +170,14 @@ class ClassScheduleController extends \BaseController
 
         $this->schedule->update($id, $data);
 
+        $this->recordScheduleAudit(
+            'UPDATE',
+            $this->buildScheduleDescription(
+                'Updated class schedule #' . $id,
+                $data
+            )
+        );
+
         header('Location: /AIS/class-schedules');
         exit;
     }
@@ -180,7 +196,19 @@ class ClassScheduleController extends \BaseController
         $id = (int) ($_GET['id'] ?? 0);
 
         if ($id > 0) {
+            $existing = $this->schedule->find($id);
+
             $this->schedule->delete($id);
+
+            if ($existing) {
+                $this->recordScheduleAudit(
+                    'DELETE',
+                    $this->buildScheduleDescription(
+                        'Deleted class schedule #' . $id,
+                        $existing
+                    )
+                );
+            }
         }
 
         header('Location: /AIS/class-schedules');
@@ -265,5 +293,58 @@ class ClassScheduleController extends \BaseController
         }
 
         return true;
+    }
+
+    // Build a readable schedule activity description
+    private function buildScheduleDescription(
+        string $label,
+        array $data
+    ): string {
+        $days = $data['days'] ?? [];
+
+        if (!is_array($days)) {
+            $days = [];
+        }
+
+        return $label .
+            ' | Section ID: ' . ($data['section_id'] ?? 'N/A') .
+            ' | Subject ID: ' . ($data['subject_id'] ?? 'N/A') .
+            ' | Faculty ID: ' . ($data['faculty_id'] ?? 'N/A') .
+            ' | Room: ' . ($data['room'] ?? 'N/A') .
+            ' | Days: ' . implode(', ', $days) .
+            ' | Time: ' .
+            ($data['start_time'] ?? 'N/A') .
+            ' - ' .
+            ($data['end_time'] ?? 'N/A');
+    }
+
+    // Record class schedule activities in audit logs
+    private function recordScheduleAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Class Schedules',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Class schedule audit error: ' .
+                $auditError->getMessage()
+            );
+        }
     }
 }

@@ -1,6 +1,4 @@
-
 <?php
-
 
 class SubjectController extends \BaseController
 {
@@ -58,10 +56,16 @@ class SubjectController extends \BaseController
         // Save subject
         $this->subject->create($data);
 
+        $this->recordSubjectAudit(
+            'CREATE',
+            $this->buildSubjectDescription('Created subject', $data)
+        );
+
         // Redirect after successful save
         header('Location: /AIS/subjects');
         exit;
     }
+
     // Show edit form
     public function edit(): void
     {
@@ -118,9 +122,18 @@ class SubjectController extends \BaseController
 
         $this->subject->update($id, $data);
 
+        $this->recordSubjectAudit(
+            'UPDATE',
+            $this->buildSubjectDescription(
+                "Updated subject #{$id}",
+                $data
+            )
+        );
+
         header('Location: /AIS/subjects');
         exit;
     }
+
     // Delete subject
     public function delete(): void
     {
@@ -142,9 +155,53 @@ class SubjectController extends \BaseController
 
         $this->subject->delete($id);
 
+        $this->recordSubjectAudit(
+            'DELETE',
+            $this->buildSubjectDescription(
+                "Deleted subject #{$id}",
+                $subject
+            )
+        );
+
         header('Location: /AIS/subjects');
         exit;
     }
 
+    private function buildSubjectDescription(
+        string $message,
+        array $data
+    ): string {
+        return $message
+            . ' | Subject Code: ' . ($data['subject_code'] ?? 'N/A')
+            . ' | Subject Name: ' . ($data['subject_name'] ?? 'N/A')
+            . ' | Units: ' . ($data['units'] ?? 'N/A')
+            . ' | Status: ' . ($data['status'] ?? 'N/A');
+    }
 
+    private function recordSubjectAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Subjects',
+                $description
+            );
+        } catch (\Throwable $auditError) {
+            error_log(
+                'Subject audit error: ' . $auditError->getMessage()
+            );
+        }
+    }
 }

@@ -1,7 +1,6 @@
 
 <?php
 
-
 class AcademicCalendarController extends \BaseController
 {
     private \AcademicCalendar $calendar;
@@ -58,6 +57,11 @@ class AcademicCalendarController extends \BaseController
 
         $this->calendar->create($data);
 
+        $this->recordCalendarAudit(
+            'CREATE',
+            'Created academic event: ' . $data['event_title']
+        );
+
         header('Location: /AIS/academic-calendar');
         exit;
     }
@@ -98,7 +102,9 @@ class AcademicCalendarController extends \BaseController
 
         $id = (int) ($_GET['id'] ?? 0);
 
-        if (!$this->calendar->find($id)) {
+        $existingEvent = $this->calendar->find($id);
+
+        if (!$existingEvent) {
             http_response_code(404);
             echo "Academic event not found.";
             return;
@@ -114,6 +120,11 @@ class AcademicCalendarController extends \BaseController
         }
 
         $this->calendar->update($id, $data);
+
+        $this->recordCalendarAudit(
+            'UPDATE',
+            'Updated academic event: ' . $data['event_title']
+        );
 
         header('Location: /AIS/academic-calendar');
         exit;
@@ -132,11 +143,52 @@ class AcademicCalendarController extends \BaseController
         $id = (int) ($_GET['id'] ?? 0);
 
         if ($id > 0) {
+            $event = $this->calendar->find($id);
+
             $this->calendar->delete($id);
+
+            if ($event) {
+                $eventTitle = $event['event_title'] ?? 'Unknown event';
+
+                $this->recordCalendarAudit(
+                    'DELETE',
+                    'Deleted academic event: ' . $eventTitle
+                );
+            }
         }
 
         header('Location: /AIS/academic-calendar');
         exit;
+    }
+
+    // Record academic calendar audit activity
+    private function recordCalendarAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Academic Calendar',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Academic calendar audit error: ' .
+                $auditError->getMessage()
+            );
+        }
     }
 
     // Get submitted form data

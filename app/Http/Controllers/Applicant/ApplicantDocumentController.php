@@ -306,6 +306,16 @@ class ApplicantDocumentController extends \BaseController
                     );
                 }
 
+                $this->recordApplicantDocumentAudit(
+                    $userId,
+                    'UPLOAD',
+                    'Applicant Documents',
+                    'Uploaded document: '
+                    . (self::DOCUMENT_LABELS[$documentType] ?? $documentType)
+                    . ', Application ID: ' . $applicationId
+                    . ', Document ID: ' . $newDocumentId
+                );
+
                 $_SESSION['applicant_document_success'] =
                     'Document uploaded successfully. Your latest file is now pending Registrar review.';
 
@@ -353,6 +363,39 @@ class ApplicantDocumentController extends \BaseController
     /**
      * Redirect back to document upload page with an error.
      */
+    /**
+     * Record applicant document activity.
+     */
+    private function recordApplicantDocumentAudit(
+        int $userId,
+        string $action,
+        string $module,
+        string $description
+    ): void {
+        try {
+            $username = (string) (
+                $_SESSION['username']
+                ?? $_SESSION['user_name']
+                ?? 'Applicant'
+            );
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                $module,
+                $description
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Applicant Document Audit Error: '
+                . $e->getMessage()
+            );
+        }
+    }
     private function redirectWithError(
         int $applicationId,
         string $message
@@ -366,3 +409,5 @@ class ApplicantDocumentController extends \BaseController
         exit;
     }
 }
+
+

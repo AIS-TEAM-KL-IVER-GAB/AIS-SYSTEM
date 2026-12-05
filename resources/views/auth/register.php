@@ -1,4 +1,3 @@
-
 <?php
 /** @var string|null $error */
 /** @var array $formData */

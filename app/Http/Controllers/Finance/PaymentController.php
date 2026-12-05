@@ -1,6 +1,4 @@
-
 <?php
-
 
 class PaymentController extends \BaseController
 {
@@ -123,6 +121,17 @@ class PaymentController extends \BaseController
                 exit('Unable to save payment. Please try again.');
             }
 
+            // AUDIT LOG: CREATE PAYMENT
+            $this->recordPaymentAudit(
+                'CREATE',
+                'Created payment for Assessment ID: ' .
+                $data['assessment_id'] .
+                ', Amount Paid: ' .
+                number_format((float) $data['amount_paid'], 2) .
+                ', Payment Method: ' .
+                $data['payment_method']
+            );
+
             header('Location: /AIS/payments');
             exit;
 
@@ -156,79 +165,88 @@ class PaymentController extends \BaseController
     }
 
     // Update Payment
+    public function update(): void
+    {
+        $id = (int) ($_GET['id'] ?? 0);
 
-// Update Payment
-public function update(): void
-{
-    $id = (int) ($_GET['id'] ?? 0);
+        $existingPayment = $this->paymentModel->find($id);
 
-    $existingPayment = $this->paymentModel->find($id);
+        if ($id <= 0 || !$existingPayment) {
+            header('Location: /AIS/payments');
+            exit;
+        }
 
-    if ($id <= 0 || !$existingPayment) {
-        header('Location: /AIS/payments');
-        exit;
-    }
+        $paymentDateInput = trim($_POST['payment_date'] ?? '');
 
-    $paymentDateInput = trim($_POST['payment_date'] ?? '');
+        $date = DateTime::createFromFormat(
+            'Y-m-d\TH:i',
+            $paymentDateInput
+        );
 
-    $date = DateTime::createFromFormat(
-        'Y-m-d\TH:i',
-        $paymentDateInput
-    );
-
-    if (!$date || $date->format('Y-m-d\TH:i') !== $paymentDateInput) {
-        echo "Invalid payment date.";
-        return;
-    }
-
-    $data = [
-        'assessment_id' => (int) ($_POST['assessment_id'] ?? 0),
-        'amount_paid' => trim($_POST['amount_paid'] ?? ''),
-        'cash_received' => $existingPayment['cash_received'],
-        'change_amount' => $existingPayment['change_amount'],
-        'payment_reference' => trim(
-            $_POST['payment_reference'] ?? ''
-        ) ?: $existingPayment['payment_reference'],
-        'payment_date' => $date->format('Y-m-d H:i:s'),
-        'payment_method' => trim($_POST['payment_method'] ?? '')
-    ];
-
-    if (!$this->validate($data)) {
-        echo "Invalid payment information.";
-        return;
-    }
-
-    $remainingBalance = $this->paymentModel->getRemainingBalance(
-        $data['assessment_id'],
-        $id
-    );
-
-    if (
-        $remainingBalance === null ||
-        (float) $data['amount_paid'] > $remainingBalance
-    ) {
-        echo "Invalid payment: Amount exceeds the remaining balance.";
-        return;
-    }
-
-    try {
-        $updated = $this->paymentModel->update($id, $data);
-
-        if (!$updated) {
-            echo "Unable to update payment.";
+        if (!$date || $date->format('Y-m-d\TH:i') !== $paymentDateInput) {
+            echo "Invalid payment date.";
             return;
         }
 
-        header('Location: /AIS/payments');
-        exit;
+        $data = [
+            'assessment_id' => (int) ($_POST['assessment_id'] ?? 0),
+            'amount_paid' => trim($_POST['amount_paid'] ?? ''),
+            'cash_received' => $existingPayment['cash_received'],
+            'change_amount' => $existingPayment['change_amount'],
+            'payment_reference' => trim(
+                $_POST['payment_reference'] ?? ''
+            ) ?: $existingPayment['payment_reference'],
+            'payment_date' => $date->format('Y-m-d H:i:s'),
+            'payment_method' => trim($_POST['payment_method'] ?? '')
+        ];
 
-    } catch (PDOException $e) {
-        http_response_code(500);
-        echo '<h3>Unable to Update Payment</h3>';
-        echo '<pre>' . htmlspecialchars($e->getMessage()) . '</pre>';
+        if (!$this->validate($data)) {
+            echo "Invalid payment information.";
+            return;
+        }
+
+        $remainingBalance = $this->paymentModel->getRemainingBalance(
+            $data['assessment_id'],
+            $id
+        );
+
+        if (
+            $remainingBalance === null ||
+            (float) $data['amount_paid'] > $remainingBalance
+        ) {
+            echo "Invalid payment: Amount exceeds the remaining balance.";
+            return;
+        }
+
+        try {
+            $updated = $this->paymentModel->update($id, $data);
+
+            if (!$updated) {
+                echo "Unable to update payment.";
+                return;
+            }
+
+            // AUDIT LOG: UPDATE PAYMENT
+            $this->recordPaymentAudit(
+                'UPDATE',
+                'Updated Payment ID: ' . $id .
+                ', Previous Amount: ' .
+                number_format((float) $existingPayment['amount_paid'], 2) .
+                ', New Amount: ' .
+                number_format((float) $data['amount_paid'], 2) .
+                ', Assessment ID: ' .
+                $data['assessment_id']
+            );
+
+            header('Location: /AIS/payments');
+            exit;
+
+        } catch (PDOException $e) {
+            http_response_code(500);
+            echo '<h3>Unable to Update Payment</h3>';
+            echo '<pre>' . htmlspecialchars($e->getMessage()) . '</pre>';
+        }
     }
-}
-
 
     // Delete Payment
     public function delete(): void
@@ -236,11 +254,65 @@ public function update(): void
         $id = (int) ($_POST['payment_id'] ?? 0);
 
         if ($id > 0) {
-            $this->paymentModel->delete($id);
+            // Retrieve payment details before deletion
+            $existingPayment = $this->paymentModel->find($id);
+
+            if ($existingPayment) {
+                $deleted = $this->paymentModel->delete($id);
+
+                if ($deleted) {
+                    // AUDIT LOG: DELETE PAYMENT
+                    $this->recordPaymentAudit(
+                        'DELETE',
+                        'Deleted Payment ID: ' . $id .
+                        ', Assessment ID: ' .
+                        $existingPayment['assessment_id'] .
+                        ', Amount Paid: ' .
+                        number_format(
+                            (float) $existingPayment['amount_paid'],
+                            2
+                        )
+                    );
+                }
+            }
         }
 
         header('Location: /AIS/payments');
         exit;
+    }
+
+    // Record Payment Audit Log
+    private function recordPaymentAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            if (session_status() === PHP_SESSION_NONE) {
+                session_start();
+            }
+
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                (string) $username,
+                $action,
+                'Payments',
+                $description
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Payment audit logging error: ' .
+                $e->getMessage()
+            );
+        }
     }
 
     // Get Form Data

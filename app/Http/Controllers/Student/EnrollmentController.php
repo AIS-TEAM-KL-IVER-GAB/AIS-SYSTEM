@@ -1,6 +1,4 @@
-
 <?php
-
 
 class EnrollmentController extends \BaseController
 {
@@ -59,7 +57,6 @@ class EnrollmentController extends \BaseController
             return;
         }
 
-        // Validate section and semester
         if (!$this->enrollment->sectionMatchesSemester($sectionId, $semesterId)) {
             echo "
                 <h3>Invalid Section and Semester</h3>
@@ -72,7 +69,6 @@ class EnrollmentController extends \BaseController
             return;
         }
 
-        // Validate student program and section program
         if (!$this->enrollment->studentProgramMatchesSection($studentId, $sectionId)) {
             echo "
                 <h3>Program Mismatch</h3>
@@ -85,7 +81,6 @@ class EnrollmentController extends \BaseController
             return;
         }
 
-        // Prevent duplicate enrollment
         if ($this->enrollment->hasExistingEnrollment($studentId, $semesterId)) {
             echo "
                 <h3>Duplicate Enrollment</h3>
@@ -98,7 +93,6 @@ class EnrollmentController extends \BaseController
             return;
         }
 
-        // Validate section capacity
         if ($this->enrollment->isSectionFull($sectionId)) {
             echo "
                 <h3>Section Full</h3>
@@ -131,6 +125,11 @@ class EnrollmentController extends \BaseController
 
         try {
             if ($this->enrollment->create($data)) {
+                $this->recordEnrollmentAudit(
+                    'CREATE',
+                    "Created enrollment | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " . count($cleanSubjects)
+                );
+
                 header('Location: /AIS/enrollments');
                 exit;
             }
@@ -169,61 +168,68 @@ class EnrollmentController extends \BaseController
         ]);
     }
 
-    
-public function updateStatus(): void
-{
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        header('Location: /AIS/enrollments');
-        exit;
-    }
-
-    $id = (int) ($_POST['enrollment_id'] ?? 0);
-    $status = $_POST['enrollment_status'] ?? '';
-
-    $allowedStatuses = [
-        'approved',
-        'rejected',
-        'cancelled'
-    ];
-
-    if ($id <= 0 || !in_array($status, $allowedStatuses, true)) {
-        header('Location: /AIS/enrollments');
-        exit;
-    }
-
-    try {
-        $updated = $this->enrollment->updateStatus($id, $status);
-
-        if (!$updated) {
-            throw new RuntimeException(
-                'Unable to update enrollment status.'
-            );
+    public function updateStatus(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/enrollments');
+            exit;
         }
 
-        header('Location: /AIS/enrollments/show?id=' . $id);
-        exit;
+        $id = (int) ($_POST['enrollment_id'] ?? 0);
+        $status = $_POST['enrollment_status'] ?? '';
 
-    } catch (RuntimeException $e) {
-        http_response_code(422);
+        $allowedStatuses = [
+            'approved',
+            'rejected',
+            'cancelled'
+        ];
 
-        echo '<h3>Enrollment Approval Not Allowed</h3>';
-        echo '<p>' . htmlspecialchars(
-            $e->getMessage(),
-            ENT_QUOTES,
-            'UTF-8'
-        ) . '</p>';
-        echo '<p><a href="/AIS/enrollments/show?id=' .
-            $id .
-            '">Back to Enrollment</a></p>';
+        if ($id <= 0 || !in_array($status, $allowedStatuses, true)) {
+            header('Location: /AIS/enrollments');
+            exit;
+        }
 
-    } catch (PDOException $e) {
-        error_log($e->getMessage());
+        try {
+            $existingEnrollment = $this->enrollment->find($id);
 
-        http_response_code(500);
-        echo 'A database error occurred while updating enrollment status.';
+            $updated = $this->enrollment->updateStatus($id, $status);
+
+            if (!$updated) {
+                throw new RuntimeException(
+                    'Unable to update enrollment status.'
+                );
+            }
+
+            $oldStatus = $existingEnrollment['enrollment_status'] ?? 'unknown';
+
+            $this->recordEnrollmentAudit(
+                'UPDATE',
+                "Updated enrollment status | Enrollment ID: {$id} | From: {$oldStatus} | To: {$status}"
+            );
+
+            header('Location: /AIS/enrollments/show?id=' . $id);
+            exit;
+
+        } catch (RuntimeException $e) {
+            http_response_code(422);
+
+            echo '<h3>Enrollment Approval Not Allowed</h3>';
+            echo '<p>' . htmlspecialchars(
+                $e->getMessage(),
+                ENT_QUOTES,
+                'UTF-8'
+            ) . '</p>';
+            echo '<p><a href="/AIS/enrollments/show?id=' .
+                $id .
+                '">Back to Enrollment</a></p>';
+
+        } catch (PDOException $e) {
+            error_log($e->getMessage());
+
+            http_response_code(500);
+            echo 'A database error occurred while updating enrollment status.';
+        }
     }
-}
-
 
     public function edit(): void
     {
@@ -292,25 +298,21 @@ public function updateStatus(): void
             return;
         }
 
-        // Validate section and semester
         if (!$this->enrollment->sectionMatchesSemester($sectionId, $semesterId)) {
             echo "The selected section does not belong to the selected semester.";
             return;
         }
 
-        // Validate student program and section program
         if (!$this->enrollment->studentProgramMatchesSection($studentId, $sectionId)) {
             echo "The selected section does not belong to the student's program.";
             return;
         }
 
-        // Prevent duplicate enrollment, excluding current record
         if ($this->enrollment->hasOtherEnrollment($id, $studentId, $semesterId)) {
             echo "This student already has a pending or approved enrollment for this semester.";
             return;
         }
 
-        // Validate section capacity, excluding current enrollment
         if ($this->enrollment->isSectionFull($sectionId, $id)) {
             echo "
                 <h3>Section Full</h3>
@@ -342,6 +344,11 @@ public function updateStatus(): void
 
         try {
             if ($this->enrollment->update($id, $data)) {
+                $this->recordEnrollmentAudit(
+                    'UPDATE',
+                    "Updated enrollment #{$id} | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " . count($cleanSubjects)
+                );
+
                 header('Location: /AIS/enrollments/show?id=' . $id);
                 exit;
             }
@@ -352,6 +359,34 @@ public function updateStatus(): void
             error_log($e->getMessage());
             http_response_code(500);
             echo "Unable to update enrollment.";
+        }
+    }
+
+    private function recordEnrollmentAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Enrollments',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Enrollment audit error: ' . $auditError->getMessage()
+            );
         }
     }
 }

@@ -177,6 +177,11 @@ $userRoleId = (int) ($_SESSION['role_id'] ?? 0);
         <a href="/AIS/about">
             About
         </a>
+        <?php if ($userRoleId === 1): ?>
+            <a href="/AIS/audit-logs">
+                Audit Logs
+            </a>
+        <?php endif; ?>
 
         <?php if (in_array($userRoleId, [1, 2], true)): ?>
 
@@ -213,6 +218,11 @@ $userRoleId = (int) ($_SESSION['role_id'] ?? 0);
         <a href="/AIS/about">
             About
         </a>
+        <?php if ($userRoleId === 1): ?>
+            <a href="/AIS/audit-logs">
+                Audit Logs
+            </a>
+        <?php endif; ?>
 
     <?php endif; ?>
 
@@ -228,3 +238,4 @@ $userRoleId = (int) ($_SESSION['role_id'] ?? 0);
 
 </body>
 </html>
+

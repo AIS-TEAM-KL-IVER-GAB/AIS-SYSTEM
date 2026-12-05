@@ -1,7 +1,6 @@
 
 <?php
 
-
 class CurriculumController extends \BaseController
 {
     private \Curriculum $curriculum;
@@ -63,8 +62,17 @@ class CurriculumController extends \BaseController
         try {
             $this->curriculum->create($data);
 
+            $this->recordCurriculumAudit(
+                'CREATE',
+                $this->buildCurriculumDescription(
+                    'Created curriculum record',
+                    $data
+                )
+            );
+
             header('Location: /AIS/curriculum');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
             die('Unable to save curriculum record. Please check the information.');
@@ -130,8 +138,17 @@ class CurriculumController extends \BaseController
         try {
             $this->curriculum->update($id, $data);
 
+            $this->recordCurriculumAudit(
+                'UPDATE',
+                $this->buildCurriculumDescription(
+                    'Updated curriculum record #' . $id,
+                    $data
+                )
+            );
+
             header('Location: /AIS/curriculum');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
             die('Unable to update curriculum record. Please try again.');
@@ -147,13 +164,68 @@ class CurriculumController extends \BaseController
         }
 
         try {
+            $curriculum = $this->curriculum->find($id);
+
             $this->curriculum->delete($id);
+
+            if ($curriculum) {
+                $this->recordCurriculumAudit(
+                    'DELETE',
+                    $this->buildCurriculumDescription(
+                        'Deleted curriculum record #' . $id,
+                        $curriculum
+                    )
+                );
+            }
 
             header('Location: /AIS/curriculum');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
             die('Unable to delete curriculum record. It may be in use.');
+        }
+    }
+
+    // Build curriculum audit description
+    private function buildCurriculumDescription(
+        string $action,
+        array $data
+    ): string {
+        return $action .
+            ' | Program ID: ' . ($data['program_id'] ?? 'Unknown') .
+            ' | Subject ID: ' . ($data['subject_id'] ?? 'Unknown') .
+            ' | Year Level: ' . ($data['year_level'] ?? 'Unknown') .
+            ' | Semester: ' . ($data['semester_name'] ?? 'Unknown');
+    }
+
+    // Record curriculum activity in audit logs
+    private function recordCurriculumAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Curriculum',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Curriculum audit error: ' .
+                $auditError->getMessage()
+            );
         }
     }
 
