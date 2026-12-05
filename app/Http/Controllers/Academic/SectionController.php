@@ -1,7 +1,4 @@
-
 <?php
-
-
 
 class SectionController extends \BaseController
 {
@@ -22,121 +19,179 @@ class SectionController extends \BaseController
         ]);
     }
 
+    public function create(): void
+    {
+        $programModel = new \Program();
+        $schoolYearModel = new \SchoolYear();
+        $semesterModel = new \Semester();
 
-public function create(): void
-{
-    $programModel = new \Program();
-    $schoolYearModel = new \SchoolYear();
-    $semesterModel = new \Semester();
+        $programs = $programModel->getAll();
+        $schoolYears = $schoolYearModel->getAll();
+        $semesters = $semesterModel->getAll();
 
-    $programs = $programModel->getAll();
-    $schoolYears = $schoolYearModel->getAll();
-    $semesters = $semesterModel->getAll();
-
-    $this->view('sections/create', [
-        'programs' => $programs,
-        'schoolYears' => $schoolYears,
-        'semesters' => $semesters
-    ]);
-}
-
-
-public function store(): void
-{
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        header('Location: /AIS/sections');
-        exit;
+        $this->view('sections/create', [
+            'programs' => $programs,
+            'schoolYears' => $schoolYears,
+            'semesters' => $semesters
+        ]);
     }
 
-    $data = [
-        'program_id' => (int) $_POST['program_id'],
-        'school_year_id' => (int) $_POST['school_year_id'],
-        'semester_id' => (int) $_POST['semester_id'],
-        'section_code' => trim($_POST['section_code']),
-        'year_level' => (int) $_POST['year_level'],
-        'capacity' => (int) $_POST['capacity']
-    ];
+    public function store(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/sections');
+            exit;
+        }
 
-    if ($this->section->create($data)) {
-        header('Location: /AIS/sections');
-        exit;
+        $data = [
+            'program_id' => (int) $_POST['program_id'],
+            'school_year_id' => (int) $_POST['school_year_id'],
+            'semester_id' => (int) $_POST['semester_id'],
+            'section_code' => trim($_POST['section_code']),
+            'year_level' => (int) $_POST['year_level'],
+            'capacity' => (int) $_POST['capacity']
+        ];
+
+        if ($this->section->create($data)) {
+            $this->recordSectionAudit(
+                'CREATE',
+                $this->buildSectionDescription('Created section', $data)
+            );
+
+            header('Location: /AIS/sections');
+            exit;
+        }
+
+        echo "Failed to create section.";
     }
 
-    echo "Failed to create section.";
-}
+    public function edit(): void
+    {
+        $id = (int) ($_GET['id'] ?? 0);
 
-public function edit(): void
-{
-    $id = (int) ($_GET['id'] ?? 0);
+        $section = $this->section->find($id);
 
-    $section = $this->section->find($id);
+        if (!$section) {
+            http_response_code(404);
+            echo "Section not found.";
+            return;
+        }
 
-    if (!$section) {
-        http_response_code(404);
-        echo "Section not found.";
-        return;
+        $programModel = new \Program();
+        $schoolYearModel = new \SchoolYear();
+        $semesterModel = new \Semester();
+
+        $programs = $programModel->getAll();
+        $schoolYears = $schoolYearModel->getAll();
+        $semesters = $semesterModel->getAll();
+
+        $this->view('sections/edit', [
+            'section' => $section,
+            'programs' => $programs,
+            'schoolYears' => $schoolYears,
+            'semesters' => $semesters
+        ]);
     }
 
-    $programModel = new \Program();
-    $schoolYearModel = new \SchoolYear();
-    $semesterModel = new \Semester();
+    public function update(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/sections');
+            exit;
+        }
 
-    $programs = $programModel->getAll();
-    $schoolYears = $schoolYearModel->getAll();
-    $semesters = $semesterModel->getAll();
+        $id = (int) ($_POST['section_id'] ?? 0);
 
-    $this->view('sections/edit', [
-        'section' => $section,
-        'programs' => $programs,
-        'schoolYears' => $schoolYears,
-        'semesters' => $semesters
-    ]);
-}
+        $data = [
+            'program_id' => (int) $_POST['program_id'],
+            'school_year_id' => (int) $_POST['school_year_id'],
+            'semester_id' => (int) $_POST['semester_id'],
+            'section_code' => trim($_POST['section_code']),
+            'year_level' => (int) $_POST['year_level'],
+            'capacity' => (int) $_POST['capacity']
+        ];
 
-public function update(): void
-{
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        header('Location: /AIS/sections');
-        exit;
+        if ($this->section->update($id, $data)) {
+            $this->recordSectionAudit(
+                'UPDATE',
+                $this->buildSectionDescription(
+                    "Updated section #{$id}",
+                    $data
+                )
+            );
+
+            header('Location: /AIS/sections');
+            exit;
+        }
+
+        echo "Failed to update section.";
     }
 
-    $id = (int) ($_POST['section_id'] ?? 0);
+    public function delete(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/sections');
+            exit;
+        }
 
-    $data = [
-        'program_id' => (int) $_POST['program_id'],
-        'school_year_id' => (int) $_POST['school_year_id'],
-        'semester_id' => (int) $_POST['semester_id'],
-        'section_code' => trim($_POST['section_code']),
-        'year_level' => (int) $_POST['year_level'],
-        'capacity' => (int) $_POST['capacity']
-    ];
+        $id = (int) ($_POST['section_id'] ?? 0);
+        $section = $this->section->find($id);
 
-    if ($this->section->update($id, $data)) {
-        header('Location: /AIS/sections');
-        exit;
+        if ($this->section->delete($id)) {
+            if ($section) {
+                $this->recordSectionAudit(
+                    'DELETE',
+                    $this->buildSectionDescription(
+                        "Deleted section #{$id}",
+                        $section
+                    )
+                );
+            }
+
+            header('Location: /AIS/sections');
+            exit;
+        }
+
+        echo "Failed to delete section.";
     }
 
-    echo "Failed to update section.";
-}
-public function delete(): void
-{
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        header('Location: /AIS/sections');
-        exit;
+    private function buildSectionDescription(
+        string $message,
+        array $data
+    ): string {
+        return $message
+            . ' | Section Code: ' . ($data['section_code'] ?? 'N/A')
+            . ' | Program ID: ' . ($data['program_id'] ?? 'N/A')
+            . ' | School Year ID: ' . ($data['school_year_id'] ?? 'N/A')
+            . ' | Semester ID: ' . ($data['semester_id'] ?? 'N/A')
+            . ' | Year Level: ' . ($data['year_level'] ?? 'N/A')
+            . ' | Capacity: ' . ($data['capacity'] ?? 'N/A');
     }
 
-    $id = (int) ($_POST['section_id'] ?? 0);
+    private function recordSectionAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
 
-    if ($this->section->delete($id)) {
-        header('Location: /AIS/sections');
-        exit;
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Sections',
+                $description
+            );
+        } catch (\Throwable $auditError) {
+            error_log(
+                'Section audit error: ' . $auditError->getMessage()
+            );
+        }
     }
-
-    echo "Failed to delete section.";
-}
-
-
-
-
-
 }

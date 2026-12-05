@@ -1,7 +1,6 @@
 
 <?php
 
-
 class StudentController extends \BaseController
 {
     private \Student $student;
@@ -66,6 +65,15 @@ class StudentController extends \BaseController
 
         try {
             $this->student->create($data);
+
+            // Record successful student creation.
+            $this->recordStudentAudit(
+                'CREATE',
+                'Created student: ' .
+                $data['student_number'] . ' - ' .
+                $data['first_name'] . ' ' .
+                $data['last_name']
+            );
 
             header('Location: /AIS/students');
             exit;
@@ -150,6 +158,15 @@ class StudentController extends \BaseController
         try {
             $this->student->update($id, $data);
 
+            // Record successful student update.
+            $this->recordStudentAudit(
+                'UPDATE',
+                'Updated student: ' .
+                $data['student_number'] . ' - ' .
+                $data['first_name'] . ' ' .
+                $data['last_name']
+            );
+
             header('Location: /AIS/students');
             exit;
 
@@ -169,7 +186,22 @@ class StudentController extends \BaseController
         }
 
         try {
+            // Get student information before deletion.
+            $studentData = $this->student->find($id);
+
             $this->student->delete($id);
+
+            // Record successful student deletion.
+            $studentNumber = $studentData['student_number'] ?? 'Unknown';
+            $firstName = $studentData['first_name'] ?? '';
+            $lastName = $studentData['last_name'] ?? '';
+
+            $this->recordStudentAudit(
+                'DELETE',
+                'Deleted student: ' .
+                $studentNumber . ' - ' .
+                $firstName . ' ' . $lastName
+            );
 
             header('Location: /AIS/students');
             exit;
@@ -178,6 +210,36 @@ class StudentController extends \BaseController
             error_log($e->getMessage());
 
             die('Unable to delete student. Please try again.');
+        }
+    }
+
+    // Record student activities in audit_logs.
+    private function recordStudentAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Students',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Student audit error: ' .
+                $auditError->getMessage()
+            );
         }
     }
 }

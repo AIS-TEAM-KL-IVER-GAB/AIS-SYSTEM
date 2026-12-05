@@ -46,7 +46,7 @@ class AuthController extends \BaseController
 
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            // Check if account exists
+            // Check if account exists.
             if (!$user) {
                 $this->view('auth/login', [
                     'title' => 'Login - KIG Technologies | AIS',
@@ -55,7 +55,7 @@ class AuthController extends \BaseController
                 return;
             }
 
-            // Check password
+            // Check password.
             if (!password_verify($password, $user['password'])) {
                 $this->view('auth/login', [
                     'title' => 'Login - KIG Technologies | AIS',
@@ -64,7 +64,7 @@ class AuthController extends \BaseController
                 return;
             }
 
-            // Check account status
+            // Check account status.
             if ($user['account_status'] !== 'active') {
                 $this->view('auth/login', [
                     'title' => 'Login - KIG Technologies | AIS',
@@ -80,13 +80,31 @@ class AuthController extends \BaseController
             $_SESSION['username'] = $user['username'];
             $_SESSION['email'] = $user['email'];
 
-            if ((int) $user['role_id'] === 7) {
-    header('Location: /AIS/applicant-portal');
-} else {
-    header('Location: /AIS/dashboard');
-}
+            // Record successful login.
+            try {
+                $auditLog = new AuditLog();
 
-exit;
+                $auditLog->log(
+                    (int) $user['user_id'],
+                    $user['username'],
+                    'LOGIN',
+                    'Auth',
+                    'User successfully logged in.'
+                );
+            } catch (Throwable $auditError) {
+                error_log(
+                    'Login audit error: ' .
+                    $auditError->getMessage()
+                );
+            }
+
+            if ((int) $user['role_id'] === 7) {
+                header('Location: /AIS/applicant-portal');
+            } else {
+                header('Location: /AIS/dashboard');
+            }
+
+            exit;
 
         } catch (PDOException $e) {
             error_log($e->getMessage());
@@ -100,12 +118,50 @@ exit;
 
     public function logout(): void
     {
+        // TEMPORARY DIAGNOSTIC.
+        // Confirms whether the logout method is called.
+        file_put_contents(
+            BASE_PATH . '/logout_debug.txt',
+            date('Y-m-d H:i:s') . " - LOGOUT METHOD CALLED\n",
+            FILE_APPEND
+        );
+
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }
 
+        // Capture user information before destroying the session.
+        $userId = isset($_SESSION['user_id'])
+            ? (int) $_SESSION['user_id']
+            : null;
+
+        $username = $_SESSION['username'] ?? 'System';
+
+        // Record logout activity.
+        if ($userId !== null) {
+            try {
+                $auditLog = new AuditLog();
+
+                $auditLog->log(
+                    $userId,
+                    $username,
+                    'LOGOUT',
+                    'Auth',
+                    'User successfully logged out.'
+                );
+
+            } catch (Throwable $auditError) {
+                error_log(
+                    'Logout audit error: ' .
+                    $auditError->getMessage()
+                );
+            }
+        }
+
+        // Clear session data.
         $_SESSION = [];
 
+        // Remove session cookie.
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
 
@@ -120,8 +176,10 @@ exit;
             );
         }
 
+        // Destroy session.
         session_destroy();
 
+        // Redirect to login.
         header('Location: /AIS/login');
         exit;
     }

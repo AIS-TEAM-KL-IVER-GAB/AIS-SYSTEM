@@ -1,4 +1,3 @@
-
 <?php
 
 class ApplicantDocumentReviewController extends \BaseController
@@ -10,6 +9,41 @@ class ApplicantDocumentReviewController extends \BaseController
         \AuthMiddleware::handle();
 
         $this->reviewModel = new \ApplicantDocumentReview();
+    }
+
+    /**
+     * Record applicant document review audit logs.
+     * Audit failures must not interrupt the main process.
+     */
+    private function recordApplicantDocumentAudit(
+        int $userId,
+        string $action,
+        string $module,
+        string $description
+    ): void {
+        try {
+            $username = (string) (
+                $_SESSION['username']
+                ?? $_SESSION['user_name']
+                ?? 'Reviewer'
+            );
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                $module,
+                $description
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Applicant Document Review Audit Error: '
+                . $e->getMessage()
+            );
+        }
     }
 
     /**
@@ -325,13 +359,30 @@ class ApplicantDocumentReviewController extends \BaseController
         }
 
         $applicationId = (int) $document['application_id'];
+        $documentType = (string) ($document['document_type'] ?? 'Unknown');
 
         try {
-            $this->reviewModel->review(
+            $reviewed = $this->reviewModel->review(
                 (int) $documentId,
                 $reviewerUserId,
                 $status,
                 $remarks
+            );
+
+            if (!$reviewed) {
+                throw new RuntimeException(
+                    'The applicant document review could not be saved.'
+                );
+            }
+
+            $this->recordApplicantDocumentAudit(
+                $reviewerUserId,
+                'REVIEW',
+                'Applicant Document Reviews',
+                'Reviewed document ID: ' . (int) $documentId
+                . ', Application ID: ' . $applicationId
+                . ', Document Type: ' . $documentType
+                . ', Review Status: ' . strtoupper($status)
             );
 
             $_SESSION['applicant_document_review_success'] =
@@ -442,6 +493,14 @@ class ApplicantDocumentReviewController extends \BaseController
                 );
             }
 
+            $this->recordApplicantDocumentAudit(
+                $reviewerUserId,
+                'RETURN',
+                'Applicant Applications',
+                'Returned application ID: ' . (int) $applicationId
+                . ' to the applicant for correction.'
+            );
+
             $_SESSION['applicant_document_review_success'] =
                 'Application returned to the applicant for correction.';
 
@@ -531,6 +590,27 @@ class ApplicantDocumentReviewController extends \BaseController
                     . '. No duplicate student or enrollment record was created.';
 
             } else {
+                $auditDescription =
+                    'Approved application ID: ' . (int) $applicationId
+                    . ', Student Number: ' . (string) $studentNumber;
+
+                if (!empty($result['enrollment_created'])) {
+                    $auditDescription .=
+                        ', Enrollment ID: '
+                        . (int) ($result['enrollment_id'] ?? 0)
+                        . ', Enrollment Status: PENDING';
+                } else {
+                    $auditDescription .=
+                        ', Automatic Enrollment: Not Created';
+                }
+
+                $this->recordApplicantDocumentAudit(
+                    $reviewerUserId,
+                    'APPROVE',
+                    'Applicant Applications',
+                    $auditDescription
+                );
+
                 $message =
                     'Application approved successfully. '
                     . 'Student Number: ' . $studentNumber

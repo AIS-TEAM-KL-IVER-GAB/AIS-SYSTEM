@@ -1,5 +1,5 @@
+```php
 <?php
-
 
 class ProgramController extends \BaseController
 {
@@ -63,8 +63,17 @@ class ProgramController extends \BaseController
         try {
             $this->program->create($data);
 
+            $this->recordProgramAudit(
+                'CREATE',
+                $this->buildProgramDescription(
+                    'Created program',
+                    $data
+                )
+            );
+
             header('Location: /AIS/programs');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
             die('Unable to save program. Please check the information.');
@@ -121,21 +130,44 @@ class ProgramController extends \BaseController
         try {
             $this->program->update($id, $data);
 
+            $this->recordProgramAudit(
+                'UPDATE',
+                $this->buildProgramDescription(
+                    'Updated program #' . $id,
+                    $data
+                )
+            );
+
             header('Location: /AIS/programs');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
             die('Unable to update program.');
         }
     }
+
     // Delete Existing Program
     public function delete(int $id): void
     {
         try {
+            $program = $this->program->find($id);
+
             $this->program->delete($id);
+
+            if ($program) {
+                $this->recordProgramAudit(
+                    'DELETE',
+                    $this->buildProgramDescription(
+                        'Deleted program #' . $id,
+                        $program
+                    )
+                );
+            }
 
             header('Location: /AIS/programs');
             exit;
+
         } catch (PDOException $e) {
             error_log($e->getMessage());
 
@@ -143,4 +175,46 @@ class ProgramController extends \BaseController
         }
     }
 
+    // Build program audit description
+    private function buildProgramDescription(
+        string $action,
+        array $data
+    ): string {
+        return $action .
+            ' | Program Code: ' . ($data['program_code'] ?? 'Unknown') .
+            ' | Program Name: ' . ($data['program_name'] ?? 'Unknown') .
+            ' | Department ID: ' . ($data['department_id'] ?? 'Unknown') .
+            ' | Degree Type: ' . ($data['degree_type'] ?? 'Unknown') .
+            ' | Status: ' . ($data['program_status'] ?? 'Unknown');
+    }
+
+    // Record program activity in audit logs
+    private function recordProgramAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Programs',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'Program audit error: ' .
+                $auditError->getMessage()
+            );
+        }
+    }
 }

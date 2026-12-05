@@ -5,6 +5,38 @@ class ApplicantProfileController extends \BaseController
 {
     private \Applicant $applicant;
 
+    /**
+     * Record applicant profile activity.
+     */
+    private function recordApplicantProfileAudit(
+        int $userId,
+        string $action,
+        string $description
+    ): void {
+        try {
+            $username = (string) (
+                $_SESSION['username']
+                ?? $_SESSION['user_name']
+                ?? 'Applicant'
+            );
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Applicant Profile',
+                $description
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Applicant Profile Audit Error: '
+                . $e->getMessage()
+            );
+        }
+    }
     public function __construct()
     {
         $this->applicant = new \Applicant();
@@ -166,6 +198,12 @@ class ApplicantProfileController extends \BaseController
         try {
             $this->applicant->updateProfile($userId, $data);
 
+            $this->recordApplicantProfileAudit(
+                $userId,
+                'UPDATE',
+                'Updated applicant personal information.'
+            );
+
             $_SESSION['applicant_profile_csrf'] = bin2hex(random_bytes(32));
 
             header('Location: /AIS/applicant-portal/profile?updated=1');
@@ -191,3 +229,5 @@ class ApplicantProfileController extends \BaseController
         }
     }
 }
+
+

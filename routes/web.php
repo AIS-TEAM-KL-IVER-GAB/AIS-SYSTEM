@@ -1,4 +1,3 @@
-
 <?php
 
 $router = new \Router();
@@ -18,7 +17,6 @@ $departmentController = new \DepartmentController();
 $programController = new \ProgramController();
 $subjectController = new \SubjectController();
 $curriculumController = new \CurriculumController();
-
 
 $applicantPortalController = new \ApplicantPortalController();
 $applicantProfileController = new \ApplicantProfileController();
@@ -65,6 +63,11 @@ $registerPost = function (
     });
 };
 
+
+// ==========================================
+// APPLICANT PORTAL
+// ==========================================
+
 $registerGet('/applicant-portal', [7], function () use ($applicantPortalController) {
     $applicantPortalController->index();
 });
@@ -78,6 +81,7 @@ $registerGet('/applicant-portal/profile', [7], function () use ($applicantProfil
 $registerPost('/applicant-portal/profile/update', [7], function () use ($applicantProfileController) {
     $applicantProfileController->update();
 });
+
 
 // ==========================================
 // PUBLIC ROUTES
@@ -100,6 +104,7 @@ $router->post('/login', function () use ($authController) {
 });
 
 // Applicant Registration
+
 $router->get('/register', function () use ($applicantRegistrationController) {
     $applicantRegistrationController->register();
 });
@@ -107,6 +112,7 @@ $router->get('/register', function () use ($applicantRegistrationController) {
 $router->post('/register', function () use ($applicantRegistrationController) {
     $applicantRegistrationController->register();
 });
+
 
 // ==========================================
 // DASHBOARD
@@ -121,6 +127,7 @@ $router->post('/logout', function () use ($authController) {
     \AuthMiddleware::handle();
     $authController->logout();
 });
+
 
 // ==========================================
 // USER MANAGEMENT
@@ -158,6 +165,18 @@ $registerPost('/users/update', [1], function () {
 $registerPost('/users/deactivate', [1], function () {
     (new \UserController())->deactivate();
 });
+
+
+// ==========================================
+// AUDIT LOG MANAGEMENT
+// SUPER ADMINISTRATOR ONLY
+// ROLE ID: 1
+// ==========================================
+
+$registerGet('/audit-logs', [1], function () {
+    (new \AuditLogController())->index();
+});
+
 
 // ==========================================
 // STUDENT MANAGEMENT
@@ -220,6 +239,7 @@ $registerPost('/students/delete', [1, 2], function () use ($studentController) {
     $studentController->delete($id);
 });
 
+
 // ==========================================
 // DEPARTMENT MANAGEMENT
 // ROLE IDs: 1, 3
@@ -269,6 +289,7 @@ $registerPost('/departments/delete', [1, 3], function () use ($departmentControl
 
     $departmentController->delete($id);
 });
+
 
 // ==========================================
 // PROGRAM MANAGEMENT
@@ -320,6 +341,7 @@ $registerPost('/programs/delete', [1, 3], function () use ($programController) {
     $programController->delete($id);
 });
 
+
 // ==========================================
 // SUBJECT MANAGEMENT
 // ROLE IDs: 1, 3
@@ -348,6 +370,7 @@ $registerPost('/subjects/update', [1, 3], function () use ($subjectController) {
 $registerPost('/subjects/delete', [1, 3], function () use ($subjectController) {
     $subjectController->delete();
 });
+
 
 // ==========================================
 // ENROLLMENT MANAGEMENT
@@ -382,6 +405,7 @@ $registerPost('/enrollments/update', [1, 2], function () {
     (new \EnrollmentController())->update();
 });
 
+
 // ==========================================
 // SECTION MANAGEMENT
 // ROLE IDs: 1, 3
@@ -410,6 +434,7 @@ $registerPost('/sections/update', [1, 3], function () {
 $registerPost('/sections/delete', [1, 3], function () {
     (new \SectionController())->delete();
 });
+
 
 // ==========================================
 // CURRICULUM MANAGEMENT
@@ -450,7 +475,7 @@ $registerPost('/curriculum/update', [1, 3], function () use ($curriculumControll
     $curriculumController->update($id);
 });
 
-$registerPost('/curriculum/delete', [1, 3], function () use ($curriculumController) {
+$registerPost('/curriculum/delete', [1, 3], function () {
     $id = (int) ($_POST['curriculum_id'] ?? 0);
 
     if ($id <= 0) {
@@ -458,8 +483,9 @@ $registerPost('/curriculum/delete', [1, 3], function () use ($curriculumControll
         exit;
     }
 
-    $curriculumController->delete($id);
+    (new \CurriculumController())->delete($id);
 });
+
 
 // ==========================================
 // CLASS SCHEDULING MANAGEMENT
@@ -490,6 +516,7 @@ $registerPost('/class-schedules/delete', [1, 3], function () use ($classSchedule
     $classScheduleController->delete();
 });
 
+
 // ==========================================
 // ACADEMIC CALENDAR MANAGEMENT
 // ROLE IDs: 1, 3
@@ -518,6 +545,7 @@ $registerPost('/academic-calendar/update', [1, 3], function () use ($academicCal
 $registerPost('/academic-calendar/delete', [1, 3], function () use ($academicCalendarController) {
     $academicCalendarController->delete();
 });
+
 
 // ==========================================
 // GRADE MANAGEMENT
@@ -555,6 +583,7 @@ $registerGet('/grades/academic-standing', [1, 3, 4], function () use ($gradeCont
 $registerGet('/grades/report-of-grades', [1, 3, 4], function () use ($gradeController) {
     $gradeController->reportOfGrades();
 });
+
 
 // ==========================================
 // ASSESSMENT OF FEES
@@ -598,6 +627,7 @@ $registerPost('/assessments/update', [1, 6], function () use ($assessmentControl
 $registerPost('/assessments/delete', [1, 6], function () use ($assessmentController) {
     $assessmentController->delete();
 });
+
 
 // ==========================================
 // PAYMENT MANAGEMENT
@@ -654,6 +684,7 @@ $registerGet('/payments/history', [1, 6], function () use ($paymentHistoryContro
     $paymentHistoryController->index();
 });
 
+
 // ==========================================
 // REPORTS & ANALYTICS
 // ==========================================
@@ -678,23 +709,21 @@ $registerGet('/reports/analytics', [1, 2, 3, 6], function () {
     (new \EnrollmentAnalyticsController())->index();
 });
 
+
 // ==========================================
 // STUDENT PORTAL
 // STUDENT ROLE ONLY
 // ROLE ID: 5
 // ==========================================
 
-// My Profile
 $registerGet('/student-portal/profile', [5], function () use ($studentPortalController) {
     $studentPortalController->profile();
 });
 
-// My Enrollment
 $registerGet('/student-portal/enrollments', [5], function () use ($studentPortalController) {
     $studentPortalController->enrollments();
 });
 
-// Submit Student Enrollment Application
 $registerPost('/student-portal/enrollments/apply', [5], function () use ($studentPortalController) {
     $studentPortalController->applyForEnrollment();
 });
@@ -703,45 +732,30 @@ $registerPost('/student-portal/documents/reupload', [5], function () use ($stude
     $studentPortalController->reuploadDocument();
 });
 
-// My Grades
 $registerGet('/student-portal/grades', [5], function () use ($studentPortalController) {
     $studentPortalController->grades();
 });
 
-
-// View Applicant Document
 $registerGet('/student-portal/documents/view', [5], function () use ($studentPortalController) {
     $studentPortalController->viewApplicantDocument();
 });
 
-// Download Applicant Document
 $registerGet('/student-portal/documents/download', [5], function () use ($studentPortalController) {
     $studentPortalController->downloadApplicantDocument();
 });
 
-
- // My Assessment
 $registerGet('/student-portal/assessment', [5], function () use ($studentPortalController) {
     $studentPortalController->assessments();
 });
 
-
- // My Payments
 $registerGet('/student-portal/payments', [5], function () use ($studentPortalController) {
     $studentPortalController->payments();
 });
 
-// Class Schedule
 $registerGet('/student-portal/class-schedule', [5], function () use ($studentPortalController) {
     $studentPortalController->classSchedule();
 });
 
-// My Profile
-$registerGet('/student-portal/profile', [5], function () use ($studentPortalController) {
-    $studentPortalController->profile();
-});
-
-// Update/Edit Profile
 $registerPost('/student-portal/profile/update', [5], function () use ($studentPortalController) {
     $studentPortalController->updateProfile();
 });
@@ -804,6 +818,7 @@ $registerPost('/applicant-document-reviews/approve-application', [1, 2], functio
     (new \ApplicantDocumentReviewController())->approveApplication();
 });
 
+
 // ==========================================
 // APPLICANT APPLICATION
 // ==========================================
@@ -827,6 +842,7 @@ $registerPost('/applicant-portal/application/submit', [7], function () use ($app
 $registerGet('/applicant-portal/application/programs', [7], function () use ($applicantApplicationController) {
     $applicantApplicationController->programs();
 });
+
 
 // ==========================================
 // APPLICANT DOCUMENT UPLOAD

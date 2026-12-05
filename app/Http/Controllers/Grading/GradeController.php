@@ -1,6 +1,4 @@
-
 <?php
-
 
 class GradeController extends \BaseController
 {
@@ -24,7 +22,6 @@ class GradeController extends \BaseController
         ]);
     }
 
-
     // Display academic standing
     public function academicStanding(): void
     {
@@ -39,10 +36,8 @@ class GradeController extends \BaseController
         }
 
         if ($roleId === 4) {
-            // Faculty: assigned students only.
             $students = $this->grade->getAcademicStanding($userId);
         } else {
-            // Super Administrator and Academic Administrator.
             $students = $this->grade->getAcademicStanding($userId);
         }
 
@@ -51,7 +46,6 @@ class GradeController extends \BaseController
             'students' => $students
         ]);
     }
-
 
     // Show grade encoding form
     public function create(): void
@@ -94,7 +88,19 @@ class GradeController extends \BaseController
 
         $this->calculateFinalGrade($data);
 
-        $this->grade->create($data);
+        $created = $this->grade->create($data);
+
+        if ($created) {
+            $this->recordGradeAudit(
+                'CREATE',
+                'Created grade for Enrollment Detail ID: ' .
+                $data['enrollment_detail_id'] .
+                ', Midterm: ' . $data['midterm'] .
+                ', Final: ' . $data['final'] .
+                ', Computed Final Grade: ' . $data['final_grade'] .
+                ', Remarks: ' . $data['remarks']
+            );
+        }
 
         header('Location: /AIS/grades');
         exit;
@@ -133,7 +139,9 @@ class GradeController extends \BaseController
 
         $id = (int) ($_GET['id'] ?? 0);
 
-        if (!$this->grade->find($id)) {
+        $existingGrade = $this->grade->find($id);
+
+        if (!$existingGrade) {
             http_response_code(404);
             echo "Grade record not found.";
             return;
@@ -150,7 +158,20 @@ class GradeController extends \BaseController
 
         $this->calculateFinalGrade($data);
 
-        $this->grade->update($id, $data);
+        $updated = $this->grade->update($id, $data);
+
+        if ($updated) {
+            $this->recordGradeAudit(
+                'UPDATE',
+                'Updated Grade ID: ' . $id .
+                ', Previous Midterm: ' .
+                ($existingGrade['midterm'] ?? 'N/A') .
+                ', New Midterm: ' . $data['midterm'] .
+                ', Previous Final: ' .
+                ($existingGrade['final'] ?? 'N/A') .
+                ', New Final: ' . $data['final']
+            );
+        }
 
         header('Location: /AIS/grades');
         exit;
@@ -169,11 +190,61 @@ class GradeController extends \BaseController
         $id = (int) ($_GET['id'] ?? 0);
 
         if ($id > 0) {
-            $this->grade->delete($id);
+            $existingGrade = $this->grade->find($id);
+
+            if ($existingGrade) {
+                $deleted = $this->grade->delete($id);
+
+                if ($deleted) {
+                    $this->recordGradeAudit(
+                        'DELETE',
+                        'Deleted Grade ID: ' . $id .
+                        ', Enrollment Detail ID: ' .
+                        ($existingGrade['enrollment_detail_id'] ?? 'N/A') .
+                        ', Midterm: ' .
+                        ($existingGrade['midterm'] ?? 'N/A') .
+                        ', Final: ' .
+                        ($existingGrade['final'] ?? 'N/A')
+                    );
+                }
+            }
         }
 
         header('Location: /AIS/grades');
         exit;
+    }
+
+    // Record grade activity
+    private function recordGradeAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            if (session_status() !== PHP_SESSION_ACTIVE) {
+                session_start();
+            }
+
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Grades',
+                $description
+            );
+        } catch (\Throwable $auditError) {
+            error_log(
+                'Grade audit error: ' .
+                $auditError->getMessage()
+            );
+        }
     }
 
     // Get form data
@@ -271,8 +342,8 @@ class GradeController extends \BaseController
         $data['remarks'] = $conversionGrade >= 75
             ? 'PASSED'
             : 'FAILED';
-    }    
-    
+    }
+
     // Display Report of Grades
     public function reportOfGrades(): void
     {

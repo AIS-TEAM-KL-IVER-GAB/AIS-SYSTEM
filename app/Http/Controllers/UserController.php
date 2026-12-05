@@ -1,4 +1,3 @@
-
 <?php
 
 class UserController extends \BaseController
@@ -267,6 +266,12 @@ class UserController extends \BaseController
 
             $db->commit();
 
+            // Record audit log
+            $this->recordUserAudit(
+                'CREATE',
+                "Created user account | User ID: {$newUserId} | Username: {$username} | Role: {$role['role_name']} | Status: {$accountStatus}"
+            );
+
             header('Location: /AIS/users');
             exit;
 
@@ -404,7 +409,7 @@ class UserController extends \BaseController
             $db->beginTransaction();
 
             $checkUser = $db->prepare("
-                SELECT user_id, role_id
+                SELECT user_id, username, role_id, account_status
                 FROM users
                 WHERE user_id = :user_id
                 LIMIT 1
@@ -450,15 +455,16 @@ class UserController extends \BaseController
 
             // Verify role
             $checkRole = $db->prepare("
-                SELECT role_id
+                SELECT role_id, role_name
                 FROM roles
                 WHERE role_id = :role_id
                 LIMIT 1
             ");
 
             $checkRole->execute(['role_id' => $roleId]);
+            $updatedRole = $checkRole->fetch(PDO::FETCH_ASSOC);
 
-            if (!$checkRole->fetch()) {
+            if (!$updatedRole) {
                 throw new RuntimeException('Selected role does not exist.');
             }
 
@@ -559,6 +565,16 @@ class UserController extends \BaseController
 
             $db->commit();
 
+            // Record audit log
+            $oldUsername = $existingUser['username'];
+            $oldRoleId = (int) $existingUser['role_id'];
+            $oldStatus = $existingUser['account_status'];
+
+            $this->recordUserAudit(
+                'UPDATE',
+                "Updated user account | User ID: {$userId} | Username: {$oldUsername} -> {$username} | Role ID: {$oldRoleId} -> {$roleId} | Status: {$oldStatus} -> {$accountStatus}"
+            );
+
             header('Location: /AIS/users');
             exit;
 
@@ -624,7 +640,7 @@ class UserController extends \BaseController
             $db = \Database::connect();
 
             $stmt = $db->prepare("
-                SELECT user_id, role_id, account_status
+                SELECT user_id, username, role_id, account_status
                 FROM users
                 WHERE user_id = :user_id
                 LIMIT 1
@@ -664,6 +680,13 @@ class UserController extends \BaseController
 
             $update->execute(['user_id' => $userId]);
 
+            if ($update->rowCount() > 0) {
+                $this->recordUserAudit(
+                    'DEACTIVATE',
+                    "Deactivated user account | User ID: {$userId} | Username: {$user['username']} | Previous status: {$user['account_status']}"
+                );
+            }
+
             header('Location: /AIS/users');
             exit;
 
@@ -671,6 +694,38 @@ class UserController extends \BaseController
             error_log($e->getMessage());
             http_response_code(500);
             exit('Unable to deactivate user. Please try again.');
+        }
+    }
+
+    // ==========================================
+    // RECORD USER AUDIT LOG
+    // ==========================================
+    private function recordUserAudit(
+        string $action,
+        string $description
+    ): void {
+        try {
+            $userId = isset($_SESSION['user_id'])
+                ? (int) $_SESSION['user_id']
+                : null;
+
+            $username = $_SESSION['username'] ?? 'System';
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'User Management',
+                $description
+            );
+
+        } catch (Throwable $auditError) {
+            error_log(
+                'User management audit error: ' .
+                $auditError->getMessage()
+            );
         }
     }
 }

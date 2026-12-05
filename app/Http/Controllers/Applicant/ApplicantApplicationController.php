@@ -1,4 +1,3 @@
-
 <?php
 
 class ApplicantApplicationController extends \BaseController
@@ -152,6 +151,18 @@ class ApplicantApplicationController extends \BaseController
                 $applicantType
             );
 
+            // Record successful application creation.
+            if ($applicationId > 0) {
+                $this->recordApplicantAudit(
+                    $userId,
+                    'CREATE',
+                    'Created draft application ID: ' . $applicationId
+                    . ', Department ID: ' . $departmentId
+                    . ', Program ID: ' . $programId
+                    . ', Applicant Type: ' . $applicantType
+                );
+            }
+
             $_SESSION['applicant_application_csrf'] =
                 bin2hex(random_bytes(32));
 
@@ -276,10 +287,20 @@ class ApplicantApplicationController extends \BaseController
         }
 
         try {
-            $this->applicant->submitApplication(
+            $submitted = $this->applicant->submitApplication(
                 $applicationId,
                 $userId
             );
+
+            // Record only successful submissions.
+            if ($submitted === true) {
+                $this->recordApplicantAudit(
+                    $userId,
+                    'SUBMIT',
+                    'Submitted application ID: ' . $applicationId
+                    . ', New Status: submitted'
+                );
+            }
 
             $_SESSION['applicant_application_success'] =
                 'Your application has been submitted successfully. The Registrar can now review your requirements.';
@@ -381,6 +402,38 @@ class ApplicantApplicationController extends \BaseController
             echo json_encode([
                 'error' => 'Unable to load programs.'
             ]);
+        }
+    }
+
+    /**
+     * Record applicant application activity in audit logs.
+     */
+    private function recordApplicantAudit(
+        int $userId,
+        string $action,
+        string $description
+    ): void {
+        try {
+            $username = (string) (
+                $_SESSION['username']
+                ?? $_SESSION['user_name']
+                ?? 'Applicant'
+            );
+
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                $action,
+                'Applicant Applications',
+                $description
+            );
+
+        } catch (Throwable $e) {
+            error_log(
+                'Applicant Application Audit Error: ' . $e->getMessage()
+            );
         }
     }
 }

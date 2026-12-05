@@ -5,6 +5,31 @@ class ApplicantRegistrationController extends \BaseController
 {
     private const APPLICANT_ROLE_ID = 7;
 
+    /**
+     * Record successful applicant registration.
+     */
+    private function recordApplicantRegistrationAudit(
+        int $userId,
+        string $username
+    ): void {
+        try {
+            $auditLog = new \AuditLog();
+
+            $auditLog->log(
+                $userId,
+                $username,
+                'CREATE',
+                'Applicant Registration',
+                'Created a new applicant account.'
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Applicant Registration Audit Error: '
+                . $e->getMessage()
+            );
+        }
+    }
     public function register(): void
     {
         if (session_status() === PHP_SESSION_NONE) {
@@ -204,6 +229,11 @@ class ApplicantRegistrationController extends \BaseController
 
             $db->commit();
 
+            $this->recordApplicantRegistrationAudit(
+                $userId,
+                $username
+            );
+
             // Rotate registration token after successful registration.
             unset($_SESSION['applicant_registration_token']);
 
@@ -232,3 +262,4 @@ class ApplicantRegistrationController extends \BaseController
         }
     }
 }
+
