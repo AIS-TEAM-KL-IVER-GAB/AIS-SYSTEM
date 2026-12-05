@@ -100,9 +100,6 @@ $schedules = $schedules ?? [];
 
             <?php endif; ?>
 
-            <a href="/AIS/student-portal/profile" class="btn btn-secondary">
-                Back to My Profile
-            </a>
 
         </div>
     </div>
