@@ -42,6 +42,12 @@ class StudentController extends \BaseController
             exit;
         }
 
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
             'student_number' => trim($_POST['student_number'] ?? ''),
             'first_name' => trim($_POST['first_name'] ?? ''),
@@ -134,6 +140,12 @@ class StudentController extends \BaseController
             exit;
         }
 
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
             'student_number' => trim($_POST['student_number'] ?? ''),
             'first_name' => trim($_POST['first_name'] ?? ''),
@@ -177,7 +189,7 @@ class StudentController extends \BaseController
         }
     }
 
-    // Delete student
+    // Deactivate student without deleting historical records
     public function delete(int $id): void
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -185,31 +197,47 @@ class StudentController extends \BaseController
             exit;
         }
 
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         try {
-            // Get student information before deletion.
+            // Get student information before deactivation.
             $studentData = $this->student->find($id);
 
-            $this->student->delete($id);
+            if (!$studentData) {
+                http_response_code(404);
+                echo 'Student not found.';
+                return;
+            }
 
-            // Record successful student deletion.
-            $studentNumber = $studentData['student_number'] ?? 'Unknown';
-            $firstName = $studentData['first_name'] ?? '';
-            $lastName = $studentData['last_name'] ?? '';
+            // Deactivate instead of permanently deleting.
+            $result = $this->student->deactivate($id);
 
+            if (!$result) {
+                throw new RuntimeException(
+                    'Student deactivation failed.'
+                );
+            }
+
+            // Record successful student deactivation.
             $this->recordStudentAudit(
-                'DELETE',
-                'Deleted student: ' .
-                $studentNumber . ' - ' .
-                $firstName . ' ' . $lastName
+                'DEACTIVATE',
+                'Deactivated student: ' .
+                $studentData['student_number'] . ' - ' .
+                $studentData['first_name'] . ' ' .
+                $studentData['last_name']
             );
 
             header('Location: /AIS/students');
             exit;
 
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
             error_log($e->getMessage());
 
-            die('Unable to delete student. Please try again.');
+            die('Unable to deactivate student. Please try again.');
         }
     }
 
@@ -225,7 +253,7 @@ class StudentController extends \BaseController
 
             $username = $_SESSION['username'] ?? 'System';
 
-            $auditLog = new AuditLog();
+            $auditLog = new \AuditLog();
 
             $auditLog->log(
                 $userId,

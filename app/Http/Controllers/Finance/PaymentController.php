@@ -1,3 +1,4 @@
+
 <?php
 
 class PaymentController extends \BaseController
@@ -27,9 +28,7 @@ class PaymentController extends \BaseController
             session_start();
         }
 
-        // Generate a one-time payment submission token
         $paymentToken = bin2hex(random_bytes(32));
-
         $_SESSION['payment_create_token'] = $paymentToken;
 
         $assessments = $this->paymentModel->getAssessments();
@@ -130,6 +129,12 @@ class PaymentController extends \BaseController
                 number_format((float) $data['amount_paid'], 2) .
                 ', Payment Method: ' .
                 $data['payment_method']
+            );
+
+            // NOTIFICATION: PAYMENT RECEIVED
+            $this->notifyStudentPayment(
+                (int) $data['assessment_id'],
+                (float) $data['amount_paid']
             );
 
             header('Location: /AIS/payments');
@@ -254,14 +259,12 @@ class PaymentController extends \BaseController
         $id = (int) ($_POST['payment_id'] ?? 0);
 
         if ($id > 0) {
-            // Retrieve payment details before deletion
             $existingPayment = $this->paymentModel->find($id);
 
             if ($existingPayment) {
                 $deleted = $this->paymentModel->delete($id);
 
                 if ($deleted) {
-                    // AUDIT LOG: DELETE PAYMENT
                     $this->recordPaymentAudit(
                         'DELETE',
                         'Deleted Payment ID: ' . $id .
@@ -279,6 +282,83 @@ class PaymentController extends \BaseController
 
         header('Location: /AIS/payments');
         exit;
+    }
+
+    // Notify student after successful payment
+    private function notifyStudentPayment(
+        int $assessmentId,
+        float $amountPaid
+    ): void {
+        try {
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT
+                    s.user_id,
+                    a.total_amount,
+                    COALESCE(SUM(p.amount_paid), 0) AS total_paid
+                FROM assessments a
+                INNER JOIN enrollments e
+                    ON a.enrollment_id = e.enrollment_id
+                INNER JOIN students s
+                    ON e.student_id = s.student_id
+                LEFT JOIN payments p
+                    ON a.assessment_id = p.assessment_id
+                WHERE a.assessment_id = ?
+                GROUP BY
+                    s.user_id,
+                    a.total_amount
+                LIMIT 1
+            ");
+
+            $stmt->execute([$assessmentId]);
+
+            $assessment = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$assessment || (int) $assessment['user_id'] <= 0) {
+                return;
+            }
+
+            $userId = (int) $assessment['user_id'];
+            $totalAmount = (float) $assessment['total_amount'];
+            $totalPaid = (float) $assessment['total_paid'];
+
+            $remainingBalance = max(0, $totalAmount - $totalPaid);
+
+            if ($totalPaid >= $totalAmount) {
+                $status = 'FULLY PAID';
+            } else {
+                $status = 'PARTIAL PAYMENT';
+            }
+
+            $message =
+                'Your payment of PHP ' .
+                number_format($amountPaid, 2) .
+                ' has been received for Assessment #' .
+                $assessmentId .
+                '. Payment Status: ' .
+                $status .
+                '. Total Paid: PHP ' .
+                number_format($totalPaid, 2) .
+                '. Remaining Balance: PHP ' .
+                number_format($remainingBalance, 2) .
+                '. Please check your Student Portal.';
+
+            $notification = new \Notification();
+
+            $notification->create(
+                $userId,
+                'Payment Received',
+                $message,
+                'payment'
+            );
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Payment notification error: ' .
+                $e->getMessage()
+            );
+        }
     }
 
     // Record Payment Audit Log

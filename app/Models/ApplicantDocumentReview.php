@@ -1,4 +1,3 @@
-
 <?php
 
 class ApplicantDocumentReview
@@ -8,6 +7,36 @@ class ApplicantDocumentReview
     public function __construct()
     {
         $this->db = \Database::connect();
+    }
+
+    /**
+     * Record an application status change.
+     * This method must run inside an active database transaction.
+     */
+    private function recordApplicationHistory(
+        int $applicationId,
+        ?string $previousStatus,
+        string $newStatus,
+        int $changedBy,
+        ?string $remarks = null
+    ): void {
+        $stmt = $this->db->prepare("
+            INSERT INTO applicant_application_history (
+                application_id,
+                previous_status,
+                new_status,
+                changed_by,
+                remarks
+            ) VALUES (?, ?, ?, ?, ?)
+        ");
+
+        $stmt->execute([
+            $applicationId,
+            $previousStatus,
+            $newStatus,
+            $changedBy,
+            $remarks
+        ]);
     }
 
     /**
@@ -738,6 +767,15 @@ class ApplicantDocumentReview
                 );
             }
 
+            // Record application status history in the same transaction.
+            $this->recordApplicationHistory(
+                $applicationId,
+                (string) $application['application_status'],
+                'returned',
+                $reviewerUserId,
+                $remarks
+            );
+
             $this->db->commit();
 
             return true;
@@ -764,193 +802,14 @@ class ApplicantDocumentReview
         );
     }
 
-    /**
-     * Automatically create a pending enrollment for eligible
-     * first-year applicants.
+        /**
+     * Approve an applicant and convert the existing account
+     * into a Student account.
      *
-     * This method runs inside the admission approval transaction.
-     */
-    private function createAutomaticPendingEnrollment(
-        int $applicationId,
-        int $studentId,
-        int $programId,
-        string $applicantType
-    ): array {
-        // Transferees must undergo evaluation first.
-        if ($applicantType !== 'first_year') {
-            return [
-                'enrollment_created' => false,
-                'enrollment_id' => null,
-                'section_code' => null,
-                'school_year' => null,
-                'semester_name' => null,
-                'enrollment_notice' =>
-                    'Admission approved. Automatic enrollment was skipped '
-                    . 'because transferee applicants require Registrar evaluation.'
-            ];
-        }
-
-        /*
-         * Find an eligible first-year section.
-         *
-         * Requirements:
-         * 1. Active school year.
-         * 2. Active semester belonging to that school year.
-         * 3. Matching program and year level.
-         * 4. Available section capacity.
-         * 5. Curriculum has subjects.
-         * 6. All curriculum subjects are scheduled.
-         * 7. No extra subjects are scheduled outside the curriculum.
-         */
-        $sectionStmt = $this->db->prepare("
-            SELECT
-                s.section_id,
-                s.section_code,
-                s.capacity,
-                s.semester_id,
-                sem.semester_name,
-                sy.school_year
-
-            FROM sections s
-
-            INNER JOIN school_years sy
-                ON sy.school_year_id = s.school_year_id
-
-            INNER JOIN semesters sem
-                ON sem.semester_id = s.semester_id
-               AND sem.school_year_id = sy.school_year_id
-
-            WHERE sy.status = 'active'
-              AND sem.status = 'active'
-
-              AND s.program_id = ?
-              AND s.year_level = 1
-
-              AND s.capacity IS NOT NULL
-              AND s.capacity > 0
-
-              -- Section must have available capacity.
-              AND (
-                  SELECT COUNT(*)
-                  FROM enrollments e
-                  WHERE e.section_id = s.section_id
-                    AND e.enrollment_status IN ('pending', 'approved')
-              ) < s.capacity
-
-              -- Curriculum must contain subjects.
-              AND EXISTS (
-                  SELECT 1
-                  FROM curriculum c
-                  WHERE c.program_id = s.program_id
-                    AND c.year_level = s.year_level
-                    AND c.semester_name = sem.semester_name
-              )
-
-              -- Every curriculum subject must be scheduled.
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM curriculum c
-
-                  LEFT JOIN class_schedules cs
-                      ON cs.section_id = s.section_id
-                     AND cs.subject_id = c.subject_id
-
-                  WHERE c.program_id = s.program_id
-                    AND c.year_level = s.year_level
-                    AND c.semester_name = sem.semester_name
-                    AND cs.schedule_id IS NULL
-              )
-
-              -- No extra scheduled subject outside the curriculum.
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM class_schedules cs
-
-                  LEFT JOIN curriculum c
-                      ON c.program_id = s.program_id
-                     AND c.year_level = s.year_level
-                     AND c.semester_name = sem.semester_name
-                     AND c.subject_id = cs.subject_id
-
-                  WHERE cs.section_id = s.section_id
-                    AND c.subject_id IS NULL
-              )
-
-            ORDER BY
-                s.section_code ASC,
-                s.section_id ASC
-
-            LIMIT 1
-            FOR UPDATE
-        ");
-
-        $sectionStmt->execute([$programId]);
-
-        $section = $sectionStmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$section) {
-            return [
-                'enrollment_created' => false,
-                'enrollment_id' => null,
-                'section_code' => null,
-                'school_year' => null,
-                'semester_name' => null,
-                'enrollment_notice' =>
-                    'Admission approved, but no eligible section is currently '
-                    . 'available. Please assign a section manually after checking '
-                    . 'the active academic period, section capacity, curriculum, '
-                    . 'and class schedules.'
-            ];
-        }
-
-        // Create pending enrollment.
-        // Registrar approval is still required.
-        $insertEnrollment = $this->db->prepare("
-            INSERT INTO enrollments (
-                student_id,
-                source_application_id,
-                section_id,
-                semester_id,
-                enrollment_date,
-                enrollment_status
-            ) VALUES (
-                ?,
-                ?,
-                ?,
-                ?,
-                CURRENT_TIMESTAMP,
-                'pending'
-            )
-        ");
-
-        $insertEnrollment->execute([
-            $studentId,
-            $applicationId,
-            (int) $section['section_id'],
-            (int) $section['semester_id']
-        ]);
-
-        $enrollmentId = (int) $this->db->lastInsertId();
-
-        return [
-            'enrollment_created' => true,
-            'enrollment_id' => $enrollmentId,
-            'section_code' => $section['section_code'],
-            'school_year' => $section['school_year'],
-            'semester_name' => $section['semester_name'],
-            'enrollment_notice' =>
-                'A pending enrollment was automatically created for section '
-                . $section['section_code']
-                . '. Final enrollment approval is still required from the Registrar.'
-        ];
-    }
-
-    /**
-     * Final approval of an applicant application.
-     *
-     * Creates the student record, changes the account role,
-     * creates a pending enrollment when eligible, and approves
-     * the application in one database transaction.
+     * IMPORTANT:
+     * This method does NOT create an enrollment record.
+     * Section assignment is handled separately by the
+     * Academic Administrator.
      */
     public function approveApplication(
         int $applicationId,
@@ -965,49 +824,69 @@ class ApplicantDocumentReview
         try {
             $this->db->beginTransaction();
 
-            // Lock application to prevent concurrent final approval.
-            $stmt = $this->db->prepare("
+            /*
+             * Lock the application and retrieve applicant details.
+             */
+            $applicationStmt = $this->db->prepare("
                 SELECT
-                    application_id,
-                    applicant_id,
-                    applicant_type,
-                    application_status,
-                    department_id,
-                    program_id
-                FROM applicant_applications
-                WHERE application_id = ?
+                    aa.application_id,
+                    aa.applicant_id,
+                    aa.program_id,
+                    aa.application_number,
+                    aa.applicant_type,
+                    aa.application_status,
+
+                    ap.user_id,
+                    ap.first_name,
+                    ap.middle_name,
+                    ap.last_name,
+                    ap.birth_date,
+                    ap.contact_number,
+
+                    u.role_id,
+                    u.account_status
+
+                FROM applicant_applications aa
+
+                INNER JOIN applicant_profiles ap
+                    ON ap.applicant_id = aa.applicant_id
+
+                INNER JOIN users u
+                    ON u.user_id = ap.user_id
+
+                WHERE aa.application_id = ?
                 LIMIT 1
                 FOR UPDATE
             ");
 
-            $stmt->execute([$applicationId]);
+            $applicationStmt->execute([$applicationId]);
 
-            $application = $stmt->fetch(PDO::FETCH_ASSOC);
+            $application = $applicationStmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$application) {
                 throw new RuntimeException(
-                    'Applicant application not found.'
+                    'Applicant application could not be found.'
                 );
             }
 
-            // Handle repeated approval without creating another enrollment.
+            $userId = (int) $application['user_id'];
+
+            /*
+             * Check whether this application was already approved.
+             */
             if ($application['application_status'] === 'approved') {
                 $existingStmt = $this->db->prepare("
                     SELECT
+                        student_id,
                         student_number,
                         email
                     FROM students
-                    WHERE user_id = (
-                        SELECT user_id
-                        FROM applicant_profiles
-                        WHERE applicant_id = ?
-                    )
+                    WHERE user_id = ?
                     LIMIT 1
+                    FOR UPDATE
                 ");
 
-                $existingStmt->execute([
-                    (int) $application['applicant_id']
-                ]);
+                $existingStmt->execute([$userId]);
 
                 $existingStudent = $existingStmt->fetch(
                     PDO::FETCH_ASSOC
@@ -1015,26 +894,24 @@ class ApplicantDocumentReview
 
                 if (!$existingStudent) {
                     throw new RuntimeException(
-                        'This application is already approved, '
-                        . 'but its student record could not be found. '
-                        . 'Please contact the system administrator.'
+                        'This application is marked approved, '
+                        . 'but its Student record is missing. '
+                        . 'Please investigate the existing records.'
                     );
                 }
 
                 $this->db->commit();
 
                 return [
-                    'student_number' => $existingStudent['student_number'],
-                    'institutional_email' => $existingStudent['email'],
                     'already_approved' => true,
+                    'student_id' => (int) $existingStudent['student_id'],
+                    'student_number' => (string) $existingStudent['student_number'],
+                    'institutional_email' => (string) $existingStudent['email'],
                     'enrollment_created' => false,
-                    'enrollment_id' => null,
-                    'section_code' => null,
-                    'school_year' => null,
-                    'semester_name' => null,
                     'enrollment_notice' =>
-                        'This application was already approved. '
-                        . 'Automatic enrollment was not repeated.'
+                        'No enrollment was created. '
+                        . 'The student is awaiting Academic Administrator '
+                        . 'section assignment.'
                 ];
             }
 
@@ -1045,141 +922,83 @@ class ApplicantDocumentReview
             )) {
                 throw new RuntimeException(
                     'Only submitted or under-review applications '
-                    . 'can receive final approval.'
+                    . 'can be approved.'
                 );
             }
 
-            // Lock applicant profile and associated user.
-            $profileStmt = $this->db->prepare("
-                SELECT
-                    ap.*,
-                    u.user_id,
-                    u.role_id,
-                    u.account_status
-
-                FROM applicant_profiles ap
-
-                INNER JOIN users u
-                    ON u.user_id = ap.user_id
-
-                WHERE ap.applicant_id = ?
-                LIMIT 1
-                FOR UPDATE
-            ");
-
-            $profileStmt->execute([
-                (int) $application['applicant_id']
-            ]);
-
-            $profile = $profileStmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$profile) {
-                throw new RuntimeException(
-                    'Applicant profile or user account not found.'
-                );
-            }
-
-            $userId = (int) $profile['user_id'];
-
-            if ((int) $profile['role_id'] !== 7) {
-                throw new RuntimeException(
-                    'This account is no longer an Applicant account.'
-                );
-            }
-
-            if ($profile['account_status'] !== 'active') {
+            if (
+                (string) $application['account_status'] !== 'active'
+            ) {
                 throw new RuntimeException(
                     'The applicant account is not active.'
                 );
             }
 
-            // Verify Student role exists.
-            $roleStmt = $this->db->prepare("
-                SELECT role_id
-                FROM roles
-                WHERE role_id = 5
-                LIMIT 1
-            ");
-
-            $roleStmt->execute();
-
-            if (!$roleStmt->fetchColumn()) {
+            if ((int) $application['role_id'] !== 7) {
                 throw new RuntimeException(
-                    'Student role (Role ID 5) is not configured.'
+                    'The account is not registered as an Applicant.'
                 );
             }
 
-            // Verify the selected program belongs to the department
-            // and is currently active.
-            $programStmt = $this->db->prepare("
-                SELECT program_id
-                FROM programs
-                WHERE program_id = ?
-                  AND department_id = ?
-                  AND program_status = 'active'
-                LIMIT 1
-                FOR UPDATE
-            ");
-
-            $programStmt->execute([
-                (int) $application['program_id'],
-                (int) $application['department_id']
-            ]);
-
-            if (!$programStmt->fetchColumn()) {
-                throw new RuntimeException(
-                    'The selected program is invalid or inactive.'
-                );
-            }
-
-            // Confirm all latest required documents are approved.
+            /*
+             * Verify all latest required documents.
+             */
             $documentModel = new \ApplicantDocument();
 
             if (!$documentModel->areAllDocumentsApproved(
                 $applicationId
             )) {
                 throw new RuntimeException(
-                    'Final approval is not allowed. '
+                    'Cannot approve this application. '
                     . 'All latest required documents must be approved first.'
                 );
             }
 
-            // Prevent duplicate student records.
-            $existingStmt = $this->db->prepare("
-                SELECT student_id
+            /*
+             * Prevent duplicate Student records for this account.
+             */
+            $existingStudentStmt = $this->db->prepare("
+                SELECT student_id, student_number
                 FROM students
                 WHERE user_id = ?
                 LIMIT 1
                 FOR UPDATE
             ");
 
-            $existingStmt->execute([$userId]);
+            $existingStudentStmt->execute([$userId]);
 
-            if ($existingStmt->fetchColumn()) {
+            if ($existingStudentStmt->fetch(PDO::FETCH_ASSOC)) {
                 throw new RuntimeException(
-                    'A student record is already linked to this account.'
+                    'This applicant already has a Student record. '
+                    . 'No duplicate Student account was created.'
                 );
             }
 
-            // Generate a unique Student Number.
-            // Format: YYYY-XXXXXX
+            /*
+             * Generate a unique student number.
+             * Format: YYYY-######
+             */
             $studentNumber = null;
+
+            $numberCheck = $this->db->prepare("
+                SELECT COUNT(*)
+                FROM students
+                WHERE student_number = ?
+            ");
 
             for ($attempt = 0; $attempt < 20; $attempt++) {
                 $candidate = date('Y')
                     . '-'
-                    . random_int(100000, 999999);
+                    . str_pad(
+                        (string) random_int(0, 999999),
+                        6,
+                        '0',
+                        STR_PAD_LEFT
+                    );
 
-                $numberStmt = $this->db->prepare("
-                    SELECT student_id
-                    FROM students
-                    WHERE student_number = ?
-                    LIMIT 1
-                ");
+                $numberCheck->execute([$candidate]);
 
-                $numberStmt->execute([$candidate]);
-
-                if (!$numberStmt->fetchColumn()) {
+                if ((int) $numberCheck->fetchColumn() === 0) {
                     $studentNumber = $candidate;
                     break;
                 }
@@ -1192,11 +1011,12 @@ class ApplicantDocumentReview
                 );
             }
 
-            // Generate institutional email address.
-            // This does not create an actual email mailbox.
-            $institutionalEmail = $studentNumber . '@ais.edu.ph';
+            $institutionalEmail =
+                $studentNumber . '@ais.edu.ph';
 
-            // Create student record and link it to the existing user.
+            /*
+             * Create the Student record using the existing user account.
+             */
             $insertStudent = $this->db->prepare("
                 INSERT INTO students (
                     user_id,
@@ -1208,19 +1028,7 @@ class ApplicantDocumentReview
                     birth_date,
                     email,
                     contact_number,
-                    student_status,
-                    sex_at_birth,
-                    birth_place,
-                    civil_status,
-                    citizenship,
-                    religion,
-                    region,
-                    province,
-                    city,
-                    barangay,
-                    house_lot_no,
-                    street,
-                    zip_code
+                    student_status
                 ) VALUES (
                     :user_id,
                     :program_id,
@@ -1231,19 +1039,7 @@ class ApplicantDocumentReview
                     :birth_date,
                     :email,
                     :contact_number,
-                    'regular',
-                    :sex_at_birth,
-                    :birth_place,
-                    :civil_status,
-                    :citizenship,
-                    :religion,
-                    :region,
-                    :province,
-                    :city,
-                    :barangay,
-                    :house_lot_no,
-                    :street,
-                    :zip_code
+                    'regular'
                 )
             ");
 
@@ -1251,107 +1047,107 @@ class ApplicantDocumentReview
                 ':user_id' => $userId,
                 ':program_id' => (int) $application['program_id'],
                 ':student_number' => $studentNumber,
-                ':first_name' => $profile['first_name'],
-                ':middle_name' => $profile['middle_name'] ?: null,
-                ':last_name' => $profile['last_name'],
-                ':birth_date' => $profile['birth_date'] ?: null,
+                ':first_name' => $application['first_name'],
+                ':middle_name' =>
+                    ($application['middle_name'] ?? '') !== ''
+                        ? $application['middle_name']
+                        : null,
+                ':last_name' => $application['last_name'],
+                ':birth_date' =>
+                    ($application['birth_date'] ?? '') !== ''
+                        ? $application['birth_date']
+                        : null,
                 ':email' => $institutionalEmail,
-                ':contact_number' => $profile['contact_number'] ?: null,
-                ':sex_at_birth' => $profile['sex_at_birth'] ?: null,
-                ':birth_place' => $profile['birth_place'] ?: null,
-                ':civil_status' => $profile['civil_status'] ?: null,
-                ':citizenship' => $profile['citizenship'] ?: null,
-                ':religion' => $profile['religion'] ?: null,
-                ':region' => $profile['region'] ?: null,
-                ':province' => $profile['province'] ?: null,
-                ':city' => $profile['city'] ?: null,
-                ':barangay' => $profile['barangay'] ?: null,
-                ':house_lot_no' => $profile['house_lot_no'] ?: null,
-                ':street' => $profile['street'] ?: null,
-                ':zip_code' => $profile['zip_code'] ?: null
+                ':contact_number' =>
+                    ($application['contact_number'] ?? '') !== ''
+                        ? $application['contact_number']
+                        : null
             ]);
 
             $studentId = (int) $this->db->lastInsertId();
 
-            if ($studentId <= 0) {
-                throw new RuntimeException(
-                    'Unable to retrieve the newly created student record.'
-                );
-            }
-
-            // Automatically create a pending enrollment when eligible.
-            // Transferees are skipped until Registrar evaluation.
-            $enrollmentResult = $this->createAutomaticPendingEnrollment(
-                $applicationId,
-                $studentId,
-                (int) $application['program_id'],
-                (string) $application['applicant_type']
-            );
-
-            // Change Applicant role to Student.
-            // The personal Gmail login address remains unchanged.
+            /*
+             * Convert the existing Applicant account to Student.
+             */
             $updateUser = $this->db->prepare("
                 UPDATE users
                 SET role_id = 5
                 WHERE user_id = ?
                   AND role_id = 7
+                  AND account_status = 'active'
             ");
 
             $updateUser->execute([$userId]);
 
             if ($updateUser->rowCount() !== 1) {
                 throw new RuntimeException(
-                    'Unable to convert Applicant account to Student account.'
+                    'Applicant account could not be converted '
+                    . 'to a Student account.'
                 );
             }
 
-            // Finalize application approval.
+            /*
+             * Approve the application.
+             */
+            $remarks = 'Application approved by Registrar. '
+                . 'Student account created. '
+                . 'Awaiting Academic Administrator section assignment.';
+
             $updateApplication = $this->db->prepare("
                 UPDATE applicant_applications
                 SET
                     application_status = 'approved',
                     reviewed_by = ?,
                     reviewed_at = CURRENT_TIMESTAMP,
+                    remarks = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE application_id = ?
-                  AND application_status IN ('submitted', 'under_review')
+                  AND application_status IN (
+                      'submitted',
+                      'under_review'
+                  )
             ");
 
             $updateApplication->execute([
                 $reviewerUserId,
+                $remarks,
                 $applicationId
             ]);
 
             if ($updateApplication->rowCount() !== 1) {
                 throw new RuntimeException(
-                    'Unable to finalize applicant application approval.'
+                    'Application approval could not be completed.'
                 );
             }
 
+            /*
+             * Record application history.
+             */
+            $this->recordApplicationHistory(
+                $applicationId,
+                (string) $application['application_status'],
+                'approved',
+                $reviewerUserId,
+                $remarks
+            );
+
+            /*
+             * Commit all changes together.
+             *
+             * No enrollment INSERT is performed here.
+             */
             $this->db->commit();
 
             return [
+                'already_approved' => false,
+                'student_id' => $studentId,
                 'student_number' => $studentNumber,
                 'institutional_email' => $institutionalEmail,
-                'already_approved' => false,
-
-                'enrollment_created' =>
-                    $enrollmentResult['enrollment_created'],
-
-                'enrollment_id' =>
-                    $enrollmentResult['enrollment_id'],
-
-                'section_code' =>
-                    $enrollmentResult['section_code'],
-
-                'school_year' =>
-                    $enrollmentResult['school_year'],
-
-                'semester_name' =>
-                    $enrollmentResult['semester_name'],
-
+                'enrollment_created' => false,
                 'enrollment_notice' =>
-                    $enrollmentResult['enrollment_notice']
+                    'No enrollment was created. '
+                    . 'The approved student is now awaiting '
+                    . 'Academic Administrator section assignment.'
             ];
 
         } catch (Throwable $e) {
@@ -1362,4 +1158,95 @@ class ApplicantDocumentReview
             throw $e;
         }
     }
+
+/**
+ * Get approved applicants waiting for Academic Administrator
+ * section assignment.
+ *
+ * Only the latest approved application per applicant is shown.
+ * Applications that already have an enrollment are excluded.
+ */
+public function getPendingSectionAssignmentQueue(): array
+{
+    $stmt = $this->db->prepare("
+        SELECT
+            aa.application_id,
+            aa.application_number,
+            aa.applicant_type,
+            aa.application_status,
+            aa.reviewed_at,
+            aa.created_at,
+
+            ap.applicant_id,
+            ap.user_id,
+
+            s.student_id,
+            s.student_number,
+            s.first_name,
+            s.middle_name,
+            s.last_name,
+            s.program_id,
+
+            p.program_code,
+            p.program_name,
+
+            d.department_name
+
+        FROM applicant_applications aa
+
+        INNER JOIN applicant_profiles ap
+            ON ap.applicant_id = aa.applicant_id
+
+        INNER JOIN students s
+            ON s.user_id = ap.user_id
+
+        INNER JOIN programs p
+            ON p.program_id = aa.program_id
+
+        INNER JOIN departments d
+            ON d.department_id = aa.department_id
+
+        WHERE aa.application_status = 'approved'
+
+          /*
+           * Exclude applications that already have
+           * an enrollment record.
+           */
+          AND NOT EXISTS (
+              SELECT 1
+              FROM enrollments e
+              WHERE e.source_application_id = aa.application_id
+          )
+
+          /*
+           * Show only the latest approved application
+           * belonging to this applicant.
+           */
+          AND NOT EXISTS (
+              SELECT 1
+              FROM applicant_applications newer
+              WHERE newer.applicant_id = aa.applicant_id
+                AND newer.application_status = 'approved'
+                AND (
+                    COALESCE(newer.reviewed_at, newer.created_at)
+                        > COALESCE(aa.reviewed_at, aa.created_at)
+
+                    OR (
+                        COALESCE(newer.reviewed_at, newer.created_at)
+                            = COALESCE(aa.reviewed_at, aa.created_at)
+                        AND newer.application_id > aa.application_id
+                    )
+                )
+          )
+
+        ORDER BY
+            aa.reviewed_at ASC,
+            aa.application_id ASC
+    ");
+
+    $stmt->execute();
+
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
 }

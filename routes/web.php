@@ -27,6 +27,8 @@ $classScheduleController = new \ClassScheduleController();
 $academicCalendarController = new \AcademicCalendarController();
 $gradeController = new \GradeController();
 $facultyStudentsController = new \FacultyStudentsController();
+$classroomController = new \ClassroomController();
+$classroomAttachmentController = new \ClassroomAttachmentController();
 
 $assessmentController = new \AssessmentController();
 $paymentController = new \PaymentController();
@@ -119,9 +121,53 @@ $router->post('/register', function () use ($applicantRegistrationController) {
 // ALL AUTHENTICATED ROLES
 // ==========================================
 
-$registerGet('/dashboard', [1, 2, 3, 4, 5, 6], function () use ($dashboardController) {
+$registerGet('/dashboard', [1, 2, 3, 4, 5, 6, 7], function () use ($dashboardController, $studentPortalController, $applicantPortalController) {
+    $roleId = (int) ($_SESSION['role_id'] ?? 0);
+
+    if ($roleId === 5) {
+        $studentPortalController->dashboard();
+        return;
+    }
+
+    if ($roleId === 7) {
+        $applicantPortalController->index();
+        return;
+    }
+
     $dashboardController->index();
 });
+
+$registerGet('/welcome', [1, 2, 3, 4, 5, 6, 7], function () use ($homeController) {
+    $homeController->welcome();
+});
+
+
+// ==========================================
+// NOTIFICATION CENTER
+// ALL AUTHENTICATED ROLES
+// ROLE IDs: 1, 2, 3, 4, 5, 6, 7
+// ==========================================
+
+$registerGet('/notifications', [1, 2, 3, 4, 5, 6, 7], function () {
+    (new \NotificationController())->index();
+});
+
+$registerPost('/notifications/read', [1, 2, 3, 4, 5, 6, 7], function () {
+    (new \NotificationController())->markAsRead();
+});
+
+$registerPost('/notifications/read-all', [1, 2, 3, 4, 5, 6, 7], function () {
+    (new \NotificationController())->markAllAsRead();
+});
+
+$registerPost('/notifications/delete', [1, 2, 3, 4, 5, 6, 7], function () {
+    (new \NotificationController())->delete();
+});
+
+
+// ==========================================
+// LOGOUT
+// ==========================================
 
 $router->post('/logout', function () use ($authController) {
     \AuthMiddleware::handle();
@@ -199,7 +245,7 @@ $registerGet('/students/show', [1, 2], function () use ($studentController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/students');
+        header('Location: /students');
         exit;
     }
 
@@ -210,7 +256,7 @@ $registerGet('/students/edit', [1, 2], function () use ($studentController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/students');
+        header('Location: /students');
         exit;
     }
 
@@ -221,7 +267,7 @@ $registerPost('/students/update', [1, 2], function () use ($studentController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/students');
+        header('Location: /students');
         exit;
     }
 
@@ -232,7 +278,7 @@ $registerPost('/students/delete', [1, 2], function () use ($studentController) {
     $id = (int) ($_POST['student_id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/students');
+        header('Location: /students');
         exit;
     }
 
@@ -261,7 +307,7 @@ $registerGet('/departments/edit', [1, 3], function () use ($departmentController
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/departments');
+        header('Location: /departments');
         exit;
     }
 
@@ -272,7 +318,7 @@ $registerPost('/departments/update', [1, 3], function () use ($departmentControl
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/departments');
+        header('Location: /departments');
         exit;
     }
 
@@ -283,7 +329,7 @@ $registerPost('/departments/delete', [1, 3], function () use ($departmentControl
     $id = (int) ($_POST['department_id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/departments');
+        header('Location: /departments');
         exit;
     }
 
@@ -312,7 +358,7 @@ $registerGet('/programs/edit', [1, 3], function () use ($programController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/programs');
+        header('Location: /programs');
         exit;
     }
 
@@ -323,7 +369,7 @@ $registerPost('/programs/update', [1, 3], function () use ($programController) {
     $id = (int) ($_POST['program_id'] ?? $_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/programs');
+        header('Location: /programs');
         exit;
     }
 
@@ -334,7 +380,7 @@ $registerPost('/programs/delete', [1, 3], function () use ($programController) {
     $id = (int) ($_POST['program_id'] ?? $_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/programs');
+        header('Location: /programs');
         exit;
     }
 
@@ -435,6 +481,18 @@ $registerPost('/sections/delete', [1, 3], function () {
     (new \SectionController())->delete();
 });
 
+// ==========================================
+// APPROVED APPLICANT SECTION ASSIGNMENT
+// ROLE IDs: 1, 3
+// ==========================================
+
+$registerGet('/section-assignments', [1, 3], function () {
+    (new \SectionAssignmentController())->index();
+});
+
+$registerPost('/section-assignments/store', [1, 3], function () {
+    (new \SectionAssignmentController())->store();
+});
 
 // ==========================================
 // CURRICULUM MANAGEMENT
@@ -457,7 +515,7 @@ $registerGet('/curriculum/edit', [1, 3], function () use ($curriculumController)
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/curriculum');
+        header('Location: /curriculum');
         exit;
     }
 
@@ -468,7 +526,7 @@ $registerPost('/curriculum/update', [1, 3], function () use ($curriculumControll
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/curriculum');
+        header('Location: /curriculum');
         exit;
     }
 
@@ -479,7 +537,7 @@ $registerPost('/curriculum/delete', [1, 3], function () {
     $id = (int) ($_POST['curriculum_id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/curriculum');
+        header('Location: /curriculum');
         exit;
     }
 
@@ -514,6 +572,75 @@ $registerPost('/class-schedules/update', [1, 3], function () use ($classSchedule
 
 $registerPost('/class-schedules/delete', [1, 3], function () use ($classScheduleController) {
     $classScheduleController->delete();
+});
+
+
+// ==========================================
+// ATTENDANCE MANAGEMENT
+// ROLE IDs: 1, 3, 4
+// ==========================================
+
+$registerGet('/attendance', [1, 3, 4], function () {
+    (new \AttendanceController())->index();
+});
+
+$registerGet('/attendance/take', [1, 3, 4], function () {
+    (new \AttendanceController())->take();
+});
+
+$registerPost('/attendance/store', [1, 3, 4], function () {
+    (new \AttendanceController())->store();
+});
+
+$registerGet('/attendance/history', [1, 3, 4], function () {
+    (new \AttendanceController())->history();
+});
+
+// ==========================================
+// ANNOUNCEMENT CENTER
+// VIEW: ALL AUTHENTICATED ROLES
+// MANAGE: SUPER ADMINISTRATOR, ACADEMIC ADMINISTRATOR
+// ==========================================
+
+$registerGet('/announcements', [1, 2, 3, 4, 5, 6], function () {
+    header('Location: /welcome');
+    exit;
+});
+
+$registerGet('/announcements/manage', [1, 3], function () {
+    (new \AnnouncementController())->manage();
+});
+
+$registerGet('/announcements/create', [1, 3], function () {
+    (new \AnnouncementController())->create();
+});
+
+$registerPost('/announcements/store', [1, 3], function () {
+    (new \AnnouncementController())->store();
+});
+
+$registerGet('/announcements/edit', [1, 3], function () {
+    (new \AnnouncementController())->edit();
+});
+
+$registerPost('/announcements/update', [1, 3], function () {
+    (new \AnnouncementController())->update();
+});
+
+$registerPost('/announcements/publish', [1, 3], function () {
+    (new \AnnouncementController())->publish();
+});
+
+$registerPost('/announcements/archive', [1, 3], function () {
+    (new \AnnouncementController())->archive();
+});
+
+$registerPost('/announcements/unpublish', [1, 3], function () {
+    (new \AnnouncementController())->unpublish();
+});
+
+$registerPost('/announcements/delete', [1, 3], function () {
+    (new \AnnouncementController())->delete();
 });
 
 
@@ -586,6 +713,31 @@ $registerGet('/grades/report-of-grades', [1, 3, 4], function () use ($gradeContr
 
 
 // ==========================================
+// GRADE SUBMISSION AND APPROVAL
+// ==========================================
+
+$registerPost('/grades/submit', [4], function () use ($gradeController) {
+    $gradeController->submitForApproval();
+});
+
+$registerGet('/grades/pending-approvals', [1, 3], function () use ($gradeController) {
+    $gradeController->pendingApprovals();
+});
+
+$registerPost('/grades/approve', [1, 3], function () use ($gradeController) {
+    $gradeController->approve();
+});
+
+$registerPost('/grades/return', [1, 3], function () use ($gradeController) {
+    $gradeController->returnForCorrection();
+});
+
+$registerGet('/grades/history', [1, 3, 4], function () use ($gradeController) {
+    $gradeController->history();
+});
+
+
+// ==========================================
 // ASSESSMENT OF FEES
 // ROLE IDs: 1, 6
 // ==========================================
@@ -606,7 +758,7 @@ $registerGet('/assessments/edit', [1, 6], function () use ($assessmentController
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/assessments');
+        header('Location: /assessments');
         exit;
     }
 
@@ -617,7 +769,7 @@ $registerPost('/assessments/update', [1, 6], function () use ($assessmentControl
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/assessments');
+        header('Location: /assessments');
         exit;
     }
 
@@ -650,7 +802,7 @@ $registerGet('/payments/edit', [1, 6], function () use ($paymentController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/payments');
+        header('Location: /payments');
         exit;
     }
 
@@ -661,7 +813,7 @@ $registerPost('/payments/update', [1, 6], function () use ($paymentController) {
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
-        header('Location: /AIS/payments');
+        header('Location: /payments');
         exit;
     }
 
@@ -711,13 +863,43 @@ $registerGet('/reports/analytics', [1, 2, 3, 6], function () {
 
 
 // ==========================================
+// DATABASE BACKUP MANAGEMENT
+// SUPER ADMINISTRATOR ONLY - ROLE ID: 1
+// ==========================================
+
+$registerGet('/database-backup', [1], function () {
+    (new \DatabaseBackupController())->index();
+});
+
+$registerPost('/database-backup/create', [1], function () {
+    (new \DatabaseBackupController())->create();
+});
+
+$registerGet('/database-backup/download', [1], function () {
+    (new \DatabaseBackupController())->download();
+});
+
+$registerPost('/database-backup/restore', [1], function () {
+    (new \DatabaseBackupController())->restore();
+});
+
+
+// ==========================================
 // STUDENT PORTAL
 // STUDENT ROLE ONLY
 // ROLE ID: 5
 // ==========================================
 
+$registerGet('/student-portal/dashboard', [5], function () use ($studentPortalController) {
+    $studentPortalController->dashboard();
+});
+
 $registerGet('/student-portal/profile', [5], function () use ($studentPortalController) {
     $studentPortalController->profile();
+});
+
+$registerGet('/student-portal/profile/address-options', [5], function () use ($studentPortalController) {
+    $studentPortalController->profileAddressOptions();
 });
 
 $registerGet('/student-portal/enrollments', [5], function () use ($studentPortalController) {
@@ -758,6 +940,76 @@ $registerGet('/student-portal/class-schedule', [5], function () use ($studentPor
 
 $registerPost('/student-portal/profile/update', [5], function () use ($studentPortalController) {
     $studentPortalController->updateProfile();
+});
+
+
+// ==========================================
+// VIRTUAL CLASSROOM
+// FACULTY AND STUDENT
+// ROLE IDs: 4, 5
+// ==========================================
+
+$registerGet('/classroom', [4, 5], function () use ($classroomController) {
+    $classroomController->index();
+});
+
+$registerGet('/classroom/show', [4, 5], function () use ($classroomController) {
+    $classroomController->show();
+});
+
+$registerPost('/classroom/posts/create', [4], function () use ($classroomController) {
+    $classroomController->createPost();
+});
+
+$registerPost('/classroom/resources/upload', [4], function () use ($classroomController) {
+    $classroomController->uploadResource();
+});
+
+$registerGet('/classroom/resources/download', [4, 5], function () use ($classroomController) {
+    $classroomController->downloadResource();
+});
+
+$registerPost('/classroom/messages/send', [4, 5], function () use ($classroomController) {
+    $classroomController->sendMessage();
+});
+
+
+// CLASSROOM ACTIVITIES MANAGEMENT
+
+$registerPost('/classroom/activities/create', [4], function () use ($classroomController) {
+    $classroomController->createActivity();
+});
+
+$registerPost('/classroom/activities/update', [4], function () use ($classroomController) {
+    $classroomController->updateActivity();
+});
+
+$registerPost('/classroom/activities/status', [4], function () use ($classroomController) {
+    $classroomController->toggleActivityStatus();
+});
+
+$registerGet('/classroom/activities/submissions', [4], function () use ($classroomController) {
+    $classroomController->viewSubmissions();
+});
+
+$registerPost('/classroom/submissions/review', [4], function () use ($classroomController) {
+    $classroomController->reviewSubmission();
+});
+
+$registerPost('/classroom/submissions/submit', [5], function () use ($classroomController) {
+    $classroomController->submitActivity();
+});
+
+$registerPost('/classroom/activities/attachment/upload', [4], function () use ($classroomAttachmentController) {
+    $classroomAttachmentController->uploadActivityPdf();
+});
+
+$registerGet('/classroom/activities/attachment', [4, 5], function () use ($classroomAttachmentController) {
+    $classroomAttachmentController->downloadActivityPdf();
+});
+
+$registerGet('/classroom/submissions/file', [4], function () use ($classroomAttachmentController) {
+    $classroomAttachmentController->downloadSubmissionFile();
 });
 
 
@@ -856,6 +1108,19 @@ $registerPost('/applicant-portal/application/documents/upload', [7], function ()
     $applicantDocumentController->upload();
 });
 
+// ==========================================
+// CLEARANCE MANAGEMENT
+// REGISTRAR ONLY
+// ROLE ID: 2
+// ==========================================
+
+$registerGet('/clearance', [2], function () {
+    (new \ClearanceController())->index();
+});
+
+$registerPost('/clearance/update', [2], function () {
+    (new \ClearanceController())->update();
+});
 
 // ==========================================
 // RETURN ROUTER

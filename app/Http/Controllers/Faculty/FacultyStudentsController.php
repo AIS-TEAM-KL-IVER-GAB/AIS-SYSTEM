@@ -18,18 +18,7 @@ class FacultyStudentsController extends \BaseController
 
     private function checkFacultyAccess(): int
     {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            session_start();
-        }
-
-        if (
-            !isset($_SESSION['user_id']) ||
-            !isset($_SESSION['role_id']) ||
-            (int) $_SESSION['role_id'] !== 4
-        ) {
-            http_response_code(403);
-            exit('Access denied. Faculty account required.');
-        }
+        \AuthMiddleware::handle(4);
 
         return (int) $_SESSION['user_id'];
     }

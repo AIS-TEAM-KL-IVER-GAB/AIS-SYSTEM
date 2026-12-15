@@ -1,393 +1,323 @@
-
 <?php
+/** @var string|null $title */
+/** @var array $enrollments */
+/** @var array|false|null $student */
+/** @var string|null $flashSuccess */
+/** @var string|null $flashError */
 
-$viewData = get_defined_vars();
+$e = fn($s) => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
 
-$enrollments = $viewData['enrollments'] ?? [];
-$documentCsrfToken = (string) ($viewData['documentCsrfToken'] ?? '');
+$enrollments = is_array($enrollments ?? null) ? $enrollments : [];
+$student = is_array($student ?? null) ? $student : [];
+$flashSuccess = $flashSuccess ?? ($_SESSION['flash_success'] ?? null);
+$flashError = $flashError ?? ($_SESSION['flash_error'] ?? null);
+unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 
-function enrollmentEscape($value): string
-{
-    return htmlspecialchars(
-        (string) ($value ?? ''),
-        ENT_QUOTES,
-        'UTF-8'
-    );
+$firstNonEmpty = static function (array $row, array $keys, array $fallbackRow = []): string {
+    foreach ([$row, $fallbackRow] as $src) {
+        if (!is_array($src) || empty($src)) {
+            continue;
+        }
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $src) && $src[$key] !== null) {
+                $val = trim((string) $src[$key]);
+                if ($val !== '') {
+                    return $val;
+                }
+            }
+        }
+    }
+    return '';
+};
+
+$formatDateDisplay = static function (string $raw): string {
+    $raw = trim($raw);
+    if ($raw === '' || $raw === '0000-00-00' || $raw === '0000-00-00 00:00:00') {
+        return '';
+    }
+    $ts = strtotime($raw);
+    if ($ts !== false) {
+        return date('M d, Y', $ts);
+    }
+    return $raw;
+};
+
+$totalRecords = count($enrollments);
+$officiallyEnrolledCount = 0;
+$inProgressCount = 0;
+
+foreach ($enrollments as $rec) {
+    $st = strtolower(trim((string) (
+        $rec['enrollment_status']
+        ?? $rec['status']
+        ?? ''
+    )));
+    if (
+        str_contains($st, 'officially enrolled') ||
+        str_contains($st, 'enrolled') ||
+        str_contains($st, 'approved')
+    ) {
+        $officiallyEnrolledCount++;
+    } elseif (
+        str_contains($st, 'enlist') ||
+        str_contains($st, 'schedul') ||
+        str_contains($st, 'pending') ||
+        str_contains($st, 'assess')
+    ) {
+        $inProgressCount++;
+    }
 }
-
-function enrollmentStatusClass(string $status): string
-{
-    return match (strtolower($status)) {
-        'approved' => 'success',
-        'pending' => 'warning',
-        'rejected' => 'danger',
-        'cancelled' => 'secondary',
-        default => 'primary'
-    };
-}
-
 ?>
 
-<div class="container-fluid py-4">
+<style>
+.ais-ccs-banner {
+    background: linear-gradient(120deg, var(--ais-primary, #1f3c88) 0%, #2b54b8 55%, #3c6fe0 100%);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+    box-shadow: 0 6px 18px rgba(31, 60, 136, 0.16);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
 
-    <div class="mb-4">
-        <h2 class="fw-bold">My Enrollment</h2>
+.ais-ccs-banner-eyebrow {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    margin-bottom: 6px;
+}
 
-        <p class="text-muted">
-            View your enrollment records, required documents,
-            subjects, section, semester and enrollment status.
-        </p>
-    </div>
+.ais-ccs-banner h1 {
+    margin: 0 0 4px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #ffffff;
+}
 
-    <?php if (empty($enrollments)): ?>
+.ais-ccs-banner p {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.9);
+}
 
-        <div class="card shadow-sm border-0">
-            <div class="card-body text-center py-5">
+.ais-ccs-banner-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
 
-                <h4 class="text-muted">No Enrollment Records</h4>
+.ais-ccs-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.15s ease;
+}
 
-                <p class="text-muted mb-0">
-                    You currently have no enrollment records.
-                    Please contact the Registrar for assistance.
-                </p>
+.ais-ccs-btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
 
-            </div>
+.ais-ccs-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.ais-ccs-stat-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px 18px;
+}
+
+.ais-ccs-stat-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #64748b;
+    margin-bottom: 6px;
+}
+
+.ais-ccs-stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--ais-primary, #1f3c88);
+    line-height: 1.1;
+}
+
+.ais-ccs-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 20px 22px;
+}
+
+.ais-ccs-card-title {
+    margin: 0 0 14px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
+}
+</style>
+
+<section class="ais-page" aria-labelledby="student-enrollments-heading">
+    <header class="ais-ccs-banner">
+        <div>
+            <span class="ais-ccs-banner-eyebrow">AIS-THEME CCS &bull; Student Portal</span>
+            <h1 id="student-enrollments-heading"><?= $e($title ?? 'My Enrollment') ?></h1>
+            <p>View your academic term enrollment records, status, and enlistment dates</p>
         </div>
-
-    <?php else: ?>
-
-        <?php foreach ($enrollments as $enrollment): ?>
-
-            <?php
-            $status = strtolower(
-                (string) ($enrollment['enrollment_status'] ?? 'unknown')
-            );
-
-            $statusClass = enrollmentStatusClass($status);
-
-            $documentLabels = [
-                'birth_certificate' => 'Birth Certificate',
-                'form_138' => 'Form 138 / Report Card',
-                'good_moral' => 'Good Moral Certificate',
-                'transfer_credentials' => 'Transfer Credentials',
-                'id_picture' => 'ID Picture',
-            ];
-
-            $latestDocuments = [];
-
-            foreach (($enrollment['latest_documents'] ?? []) as $document) {
-                $latestDocuments[$document['document_type']] = $document;
-            }
-
-            $canReupload = $status === 'pending';
-
-            $applicantType = strtolower(
-                (string) ($enrollment['applicant_type'] ?? '')
-            );
-
-            $isFirstYearApplicant = $applicantType === 'first_year';
-
-            $documentSource = $enrollment['document_source'] ?? 'student';
-            ?>
-
-            <div class="card shadow-sm border-0 mb-4">
-
-                <!-- Enrollment Header -->
-                <div class="card-header bg-white py-3">
-
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-
-                        <div>
-                            <h5 class="mb-1 fw-bold">
-                                <?= enrollmentEscape($enrollment['school_year'] ?? '') ?>
-                            </h5>
-
-                            <div class="text-muted">
-                                <?= enrollmentEscape($enrollment['semester_name'] ?? '') ?>
-                            </div>
-                        </div>
-
-                        <span class="badge bg-<?= enrollmentEscape($statusClass) ?> px-3 py-2">
-                            <?= enrollmentEscape(ucfirst($status)) ?>
-                        </span>
-
-                    </div>
-
-                </div>
-
-                <div class="card-body">
-
-                    <!-- Enrollment Information -->
-                    <div class="row g-3 mb-4">
-
-                        <div class="col-md-4">
-                            <div class="border rounded p-3 h-100">
-
-                                <small class="text-muted d-block">
-                                    Enrollment Date
-                                </small>
-
-                                <strong>
-                                    <?= enrollmentEscape($enrollment['enrollment_date'] ?? '') ?>
-                                </strong>
-
-                            </div>
-                        </div>
-
-                        <div class="col-md-4">
-                            <div class="border rounded p-3 h-100">
-
-                                <small class="text-muted d-block">
-                                    Section
-                                </small>
-
-                                <strong>
-                                    <?= enrollmentEscape($enrollment['section_code'] ?? 'Not assigned') ?>
-                                </strong>
-
-                            </div>
-                        </div>
-
-                        <div class="col-md-4">
-                            <div class="border rounded p-3 h-100">
-
-                                <small class="text-muted d-block">
-                                    Total Units
-                                </small>
-
-                                <strong>
-                                    <?= enrollmentEscape($enrollment['total_units'] ?? 0) ?>
-                                    Units
-                                </strong>
-
-                            </div>
-                        </div>
-
-                    </div>
-
-                    <!-- Required Document Status -->
-                    <div class="border rounded p-3 mb-4">
-
-                        <h6 class="fw-bold mb-3">
-                            Required Document Status
-                        </h6>
-
-                        <div class="row g-3">
-
-                            <?php foreach ($documentLabels as $type => $label): ?>
-
-                                <?php
-                                $document = $latestDocuments[$type] ?? null;
-
-                                $notRequired = (
-                                    $type === 'transfer_credentials'
-                                    && $isFirstYearApplicant
-                                );
-
-                                if ($notRequired) {
-
-                                    $documentStatus = 'not required';
-                                    $documentBadge = 'secondary';
-
-                                } else {
-
-                                    $documentStatus = strtolower(
-                                        (string) (
-                                            $document['document_status'] ?? 'not uploaded'
-                                        )
-                                    );
-
-                                    $documentBadge = match ($documentStatus) {
-                                        'approved' => 'success',
-                                        'pending' => 'warning',
-                                        'rejected' => 'danger',
-                                        default => 'secondary',
-                                    };
-                                }
-                                ?>
-
-                                <div class="col-md-6">
-
-                                    <div class="border rounded p-3 h-100">
-
-                                        <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-2">
-
-                                            <strong>
-                                                <?= enrollmentEscape($label) ?>
-                                            </strong>
-
-                                            <span class="badge bg-<?= enrollmentEscape($documentBadge) ?>">
-                                                <?= enrollmentEscape(ucwords($documentStatus)) ?>
-                                            </span>
-
-                                        </div>
-
-                                        <?php if ($notRequired): ?>
-
-                                            <small class="text-muted d-block">
-                                                Not required for first-year applicants.
-                                            </small>
-
-                                        <?php elseif ($document): ?>
-
-                                            <small class="text-muted d-block mb-2">
-                                                <?= enrollmentEscape($document['original_filename'] ?? 'Uploaded document') ?>
-                                            </small>
-
-                                            <?php if (!empty($document['uploaded_at'])): ?>
-
-                                                <small class="text-muted d-block mb-2">
-                                                    Uploaded:
-                                                    <?= enrollmentEscape($document['uploaded_at']) ?>
-                                                </small>
-
-                                            <?php endif; ?>
-
-                                            <!-- View and Download Applicant Documents -->
-                                            <?php if (
-                                                $documentSource === 'applicant'
-                                                && !empty($document['document_id'])
-                                            ): ?>
-
-                                                <div class="d-flex flex-wrap gap-2 mt-3 mb-2">
-
-                                                    <a
-                                                        href="/AIS/student-portal/documents/view?id=<?= urlencode((string) $document['document_id']) ?>"
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        class="btn btn-sm btn-outline-primary"
-                                                    >
-                                                        <i class="bi bi-eye me-1"></i>
-                                                        View Document
-                                                    </a>
-
-                                                    <a
-                                                        href="/AIS/student-portal/documents/download?id=<?= urlencode((string) $document['document_id']) ?>"
-                                                        class="btn btn-sm btn-outline-success"
-                                                    >
-                                                        <i class="bi bi-download me-1"></i>
-                                                        Download
-                                                    </a>
-
-                                                </div>
-
-                                            <?php endif; ?>
-
-                                            <!-- Legacy Student Document Re-upload -->
-                                            <?php if (
-                                                $documentStatus === 'rejected'
-                                                && $canReupload
-                                                && $documentSource === 'student'
-                                            ): ?>
-
-                                                <form
-                                                    action="/AIS/student-portal/documents/reupload"
-                                                    method="POST"
-                                                    enctype="multipart/form-data"
-                                                >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="document_csrf_token"
-                                                        value="<?= enrollmentEscape($documentCsrfToken) ?>"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="document_id"
-                                                        value="<?= (int) $document['document_id'] ?>"
-                                                    >
-
-                                                    <label class="form-label small fw-semibold">
-                                                        Upload Replacement Document
-                                                    </label>
-
-                                                    <input
-                                                        type="file"
-                                                        name="document_file"
-                                                        class="form-control form-control-sm mb-2"
-                                                        accept=".pdf,.jpg,.jpeg,.png"
-                                                        required
-                                                    >
-
-                                                    <small class="text-muted d-block mb-2">
-                                                        Maximum file size: 5 MB.
-                                                    </small>
-
-                                                    <button
-                                                        type="submit"
-                                                        class="btn btn-warning btn-sm"
-                                                    >
-                                                        <i class="bi bi-upload me-1"></i>
-                                                        Re-upload Document
-                                                    </button>
-
-                                                </form>
-
-                                            <?php elseif (
-                                                $documentStatus === 'rejected'
-                                                && $canReupload
-                                                && $documentSource === 'applicant'
-                                            ): ?>
-
-                                                <small class="text-muted d-block mt-2">
-                                                    Please contact the Registrar to replace this applicant document.
-                                                </small>
-
-                                            <?php elseif (
-                                                $documentStatus === 'rejected'
-                                                && !$canReupload
-                                            ): ?>
-
-                                                <small class="text-danger d-block mt-2">
-                                                    Re-upload is unavailable because this enrollment is no longer pending.
-                                                </small>
-
-                                            <?php endif; ?>
-
-                                        <?php else: ?>
-
-                                            <small class="text-muted d-block">
-                                                No document uploaded.
-                                            </small>
-
-                                        <?php endif; ?>
-
-                                    </div>
-
-                                </div>
-
-                            <?php endforeach; ?>
-
-                        </div>
-
-                    </div>
-
-                    <!-- Enrolled Subjects -->
-                    <h6 class="fw-bold mb-3">
-                        Enrolled Subjects
-                    </h6>
-
-                    <?php if (!empty($enrollment['enrolled_subjects'])): ?>
-
-                        <div class="border rounded p-3">
-                            <?= enrollmentEscape($enrollment['enrolled_subjects']) ?>
-                        </div>
-
-                    <?php else: ?>
-
-                        <p class="text-muted">
-                            No subjects listed for this enrollment.
-                        </p>
-
-                    <?php endif; ?>
-
-                </div>
-
-            </div>
-
-        <?php endforeach; ?>
-
+        <div class="ais-ccs-banner-actions">
+            <a href="/dashboard" class="ais-ccs-btn-ghost">&larr; Back to Dashboard</a>
+            <a href="/student-portal/profile" class="ais-ccs-btn-ghost">My Profile</a>
+        </div>
+    </header>
+
+    <?php if (!empty($flashSuccess)): ?>
+        <div class="alert alert-success" role="status">
+            <?= $e($flashSuccess) ?>
+        </div>
     <?php endif; ?>
 
-</div>
+    <?php if (!empty($flashError)): ?>
+        <div class="alert alert-danger" role="alert">
+            <?= $e($flashError) ?>
+        </div>
+    <?php endif; ?>
+
+    <div class="ais-ccs-stats-grid">
+        <div class="ais-ccs-stat-card">
+            <div class="ais-ccs-stat-label">Total Term Records</div>
+            <div class="ais-ccs-stat-value"><?= $e($totalRecords) ?></div>
+        </div>
+        <div class="ais-ccs-stat-card">
+            <div class="ais-ccs-stat-label">Officially Enrolled</div>
+            <div class="ais-ccs-stat-value"><?= $e($officiallyEnrolledCount) ?></div>
+        </div>
+        <div class="ais-ccs-stat-card">
+            <div class="ais-ccs-stat-label">In Progress / Enlisted</div>
+            <div class="ais-ccs-stat-value"><?= $e($inProgressCount) ?></div>
+        </div>
+    </div>
+
+    <div class="ais-ccs-card">
+        <h2 class="ais-ccs-card-title">Enrollment Records</h2>
+
+        <div class="ais-table-wrap">
+            <table class="ais-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Academic Year / Semester</th>
+                        <th scope="col">Program / Year</th>
+                        <th scope="col">Enrollment Status</th>
+                        <th scope="col">Date Enlisted</th>
+                        <th scope="col">Date Enrolled</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (!empty($enrollments)): ?>
+                        <?php foreach ($enrollments as $row): ?>
+                            <?php
+                            $termLabel = $firstNonEmpty($row, ['term_label', 'academic_term']);
+                            if ($termLabel === '') {
+                                $sy = $firstNonEmpty($row, ['school_year', 'sy', 'academic_year']);
+                                $sem = $firstNonEmpty($row, ['semester_name', 'semester', 'term_name']);
+                                $termLabel = trim("{$sy}, {$sem}", ', ');
+                            }
+
+                            $progCode = $firstNonEmpty(
+                                $row,
+                                ['program_code', 'course_code', 'program', 'program_name'],
+                                $student
+                            );
+                            $yrLvl = $firstNonEmpty(
+                                $row,
+                                ['year_level', 'current_year_level', 'yr_level', 'year'],
+                                $student
+                            );
+                            $yrFormatted = $yrLvl !== ''
+                                ? (stripos($yrLvl, 'year') === 0 ? $yrLvl : "Year {$yrLvl}")
+                                : '';
+                            $progYrLabel = trim(implode(' — ', array_filter([
+                                $progCode !== '' ? strtoupper($progCode) : '',
+                                $yrFormatted,
+                            ])), ' —');
+
+                            $rawStatus = $firstNonEmpty($row, ['enrollment_status', 'status']);
+                            if ($rawStatus === '') {
+                                $rawStatus = 'Not Enlisted';
+                            }
+                            $statusLower = strtolower($rawStatus);
+                            $badgeClass = match (true) {
+                                str_contains($statusLower, 'officially enrolled'),
+                                str_contains($statusLower, 'enrolled'),
+                                str_contains($statusLower, 'approved') => 'status-active',
+                                str_contains($statusLower, 'enlist'),
+                                str_contains($statusLower, 'schedul'),
+                                str_contains($statusLower, 'pending'),
+                                str_contains($statusLower, 'assess') => 'status-pending',
+                                default => 'status-inactive',
+                            };
+
+                            $enlistedRaw = $firstNonEmpty($row, [
+                                'date_enlisted',
+                                'enlisted_at',
+                                'enlisted_date',
+                                'date_applied',
+                                'created_at',
+                            ]);
+                            $enrolledRaw = $firstNonEmpty($row, [
+                                'date_enrolled',
+                                'enrolled_at',
+                                'enrolled_date',
+                                'date_approved',
+                                'approved_at',
+                                'updated_at',
+                            ]);
+
+                            $dateEnlisted = $formatDateDisplay($enlistedRaw);
+                            $dateEnrolled = $formatDateDisplay($enrolledRaw);
+                            ?>
+                            <tr>
+                                <td><strong><?= $e($termLabel !== '' ? $termLabel : 'N/A') ?></strong></td>
+                                <td><?= $e($progYrLabel !== '' ? $progYrLabel : '—') ?></td>
+                                <td>
+                                    <span class="status-badge <?= $e($badgeClass) ?>">
+                                        <span class="status-dot" aria-hidden="true"></span>
+                                        <?= $e($rawStatus) ?>
+                                    </span>
+                                </td>
+                                <td><?= $e($dateEnlisted !== '' ? $dateEnlisted : '—') ?></td>
+                                <td><?= $e($dateEnrolled !== '' ? $dateEnrolled : '—') ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <tr>
+                            <td colspan="5" class="empty-cell">No enrollment records found.</td>
+                        </tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>

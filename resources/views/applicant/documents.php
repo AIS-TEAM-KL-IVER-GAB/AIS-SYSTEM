@@ -19,16 +19,54 @@ $escape = static function ($value): string {
     );
 };
 
+$application = is_array($application ?? null) ? $application : [];
+$uploadedDocuments = is_array($uploadedDocuments ?? null)
+    ? $uploadedDocuments
+    : [];
+$documentLabels = is_array($documentLabels ?? null)
+    ? $documentLabels
+    : [];
+$requiredDocuments = isset($requiredDocuments) && is_array($requiredDocuments)
+    ? $requiredDocuments
+    : array_keys($documentLabels);
+
+$errors = is_array($errors ?? null) ? $errors : [];
+$success = is_string($success ?? null) ? $success : '';
+$csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
+
+$allowedStatuses = [
+    'pending',
+    'approved',
+    'rejected',
+    'missing',
+];
+
 // Documents are ordered newest first by document_id.
 $uploadedByType = [];
 
 foreach ($uploadedDocuments as $document) {
-    if (!isset($uploadedByType[$document['document_type']])) {
-        $uploadedByType[$document['document_type']] = $document;
+    if (!is_array($document)) {
+        continue;
     }
+
+    $type = $document['document_type'] ?? null;
+
+    if (
+        !is_string($type) ||
+        !isset($documentLabels[$type]) ||
+        isset($uploadedByType[$type])
+    ) {
+        continue;
+    }
+
+    $uploadedByType[$type] = $document;
 }
 
-$applicationId = (int) $application['application_id'];
+$applicationId = (int) ($application['application_id'] ?? 0);
+
+$requiredCount = count($requiredDocuments);
+
+$applicantType = $application['applicant_type'] ?? 'first_year';
 ?>
 
 <style>
@@ -181,24 +219,30 @@ $applicationId = (int) $application['application_id'];
 
     <p class="document-intro">
         Application No:
-        <strong><?= $escape($application['application_number']) ?></strong>
+        <strong><?= $escape($application['application_number'] ?? '') ?></strong>
     </p>
 
     <p>
-        Please upload all five required documents.
+        Please upload all <?= $requiredCount ?> required documents
+        for your
+        <?= $escape(
+            $applicantType === 'transferee'
+                ? 'Transferee'
+                : 'First-Year'
+        ) ?>
+        application.
+
         Accepted formats: PDF, JPG, JPEG, PNG.
         Maximum file size: 5 MB per document.
     </p>
 
-    <?php if (!empty($errors)): ?>
-        <?php foreach ($errors as $error): ?>
-            <div class="alert-error">
-                <?= $escape($error) ?>
-            </div>
-        <?php endforeach; ?>
-    <?php endif; ?>
+    <?php foreach ($errors as $error): ?>
+        <div class="alert-error">
+            <?= $escape($error) ?>
+        </div>
+    <?php endforeach; ?>
 
-    <?php if (!empty($success)): ?>
+    <?php if ($success !== ''): ?>
         <div class="alert-success">
             <?= $escape($success) ?>
         </div>
@@ -209,7 +253,14 @@ $applicationId = (int) $application['application_id'];
         <?php
         $uploaded = $uploadedByType[$type] ?? null;
 
-        $status = $uploaded['document_status'] ?? 'missing';
+        $rawStatus = is_array($uploaded)
+            ? ($uploaded['document_status'] ?? 'missing')
+            : 'missing';
+
+        $status = is_string($rawStatus)
+            && in_array($rawStatus, $allowedStatuses, true)
+                ? $rawStatus
+                : 'missing';
 
         $canUpload = (
             $uploaded === null ||
@@ -221,12 +272,12 @@ $applicationId = (int) $application['application_id'];
 
             <h3><?= $escape($label) ?></h3>
 
-            <?php if ($uploaded): ?>
+            <?php if ($uploaded !== null): ?>
 
                 <p>
                     Uploaded file:
                     <strong>
-                        <?= $escape($uploaded['original_filename']) ?>
+                        <?= $escape($uploaded['original_filename'] ?? 'Uploaded document') ?>
                     </strong>
                 </p>
 
@@ -254,6 +305,13 @@ $applicationId = (int) $application['application_id'];
 
                     <p class="document-message">
                         Your document was rejected. Please upload a corrected version.
+                    </p>
+
+                <?php else: ?>
+
+                    <p class="document-message">
+                        The document status could not be recognized.
+                        Please contact the Registrar.
                     </p>
 
                 <?php endif; ?>

@@ -1,4 +1,3 @@
-
 <?php
 
 class StudentPortalController extends \BaseController
@@ -9,10 +8,8 @@ class StudentPortalController extends \BaseController
     private \Assessment $assessmentModel;
     private \Payment $paymentModel;
     private \ClassSchedule $scheduleModel;
-    private \Section $sectionModel;
-    private \StudentDocument $documentModel;
 
-    private const PROFILE_REGION = 'Region III - Central Luzon';
+    private const PROFILE_REGION = 'Region III (Central Luzon)';
     private const PSGC_API = 'https://psgc.cloud/api/v2';
 
     public function __construct()
@@ -23,14 +20,11 @@ class StudentPortalController extends \BaseController
         $this->assessmentModel = new \Assessment();
         $this->paymentModel = new \Payment();
         $this->scheduleModel = new \ClassSchedule();
-        $this->sectionModel = new \Section();
-        $this->documentModel = new \StudentDocument();
-        
     }
 
     /*
     |--------------------------------------------------------------------------
-    | STUDENT ACCESS
+    | STUDENT ACCESS & VIEW HELPERS
     |--------------------------------------------------------------------------
     */
 
@@ -45,16 +39,52 @@ class StudentPortalController extends \BaseController
             !isset($_SESSION['role_id']) ||
             (int) $_SESSION['role_id'] !== 5
         ) {
-            header('Location: /AIS/login');
+            header('Location: /login');
             exit;
         }
 
         return (int) $_SESSION['user_id'];
     }
 
+    private function renderStudentView(string $viewName, array $data = []): void
+    {
+        $cleanName = trim($viewName, '/');
+        $candidates = [$cleanName];
+
+        if (str_starts_with($cleanName, 'student_portal/')) {
+            $sub = substr($cleanName, strlen('student_portal/'));
+            $candidates[] = 'student/' . $sub;
+        } elseif (str_starts_with($cleanName, 'student/')) {
+            $candidates[] = 'student_portal/' . substr($cleanName, strlen('student/'));
+        } else {
+            $candidates[] = 'student_portal/' . $cleanName;
+            $candidates[] = 'student/' . $cleanName;
+        }
+
+        $candidates = array_values(array_unique($candidates));
+        $baseDir = defined('BASE_PATH') ? rtrim((string) BASE_PATH, '/\\') . '/' : '';
+
+        $roots = [
+            $baseDir . 'resources/views/',
+            $baseDir . 'app/Views/',
+        ];
+
+        foreach ($roots as $root) {
+            foreach ($candidates as $candidate) {
+                $fullPath = $root . str_replace('/', DIRECTORY_SEPARATOR, $candidate) . '.php';
+                if (is_file($fullPath)) {
+                    $this->view($candidate, $data);
+                    return;
+                }
+            }
+        }
+
+        $this->view($cleanName, $data);
+    }
+
     private function redirectToProfile(): void
     {
-        header('Location: /AIS/student-portal/profile');
+        header('Location: /student-portal/profile');
         exit;
     }
 
@@ -127,46 +157,6 @@ class StudentPortalController extends \BaseController
             && $sessionToken !== ''
             && hash_equals($sessionToken, $submittedToken);
     }
-     
-/*
-|--------------------------------------------------------------------------
-| ENROLLMENT AND DOCUMENT CSRF PROTECTION
-|--------------------------------------------------------------------------
-*/
-
-private function getDocumentCsrfToken(): string
-{
-    if (empty($_SESSION['document_csrf_token'])) {
-        $_SESSION['document_csrf_token'] = bin2hex(random_bytes(32));
-    }
-
-    return $_SESSION['document_csrf_token'];
-}
-
-private function validateDocumentCsrfToken(): bool
-{
-    $submittedToken = $_POST['document_csrf_token'] ?? '';
-    $sessionToken = $_SESSION['document_csrf_token'] ?? '';
-
-    return is_string($submittedToken)
-        && is_string($sessionToken)
-        && $sessionToken !== ''
-        && hash_equals($sessionToken, $submittedToken);
-}
-
-private function setEnrollmentMessage(
-    string $message,
-    string $type = 'success'
-): void {
-    $_SESSION['enrollment_message'] = $message;
-    $_SESSION['enrollment_message_type'] = $type;
-}
-
-private function redirectToEnrollments(): void
-{
-    header('Location: /AIS/student-portal/enrollments');
-    exit;
-}
 
     /*
     |--------------------------------------------------------------------------
@@ -174,73 +164,88 @@ private function redirectToEnrollments(): void
     |--------------------------------------------------------------------------
     */
 
-    private function getPsgcItems(string $endpoint): array
-    {
-        $url = self::PSGC_API . $endpoint;
-        $caFile = 'C:/php-8.5.11/extras/ssl/cacert.pem';
+    
+private function getPsgcItems(string $endpoint): array
+{
+    $url = self::PSGC_API . $endpoint;
 
-        if (!file_exists($caFile)) {
-            error_log('PSGC CA certificate not found: ' . $caFile);
+    $caFile = 'C:/xampp/php/extras/ssl/cacert.pem';
 
-            throw new RuntimeException(
-                'PSGC SSL certificate file is missing.'
-            );
-        }
+    if (!is_file($caFile) || !is_readable($caFile)) {
+        error_log(
+            'PSGC CA certificate is missing or unreadable: ' . $caFile
+        );
 
-        $curl = curl_init($url);
-
-        if ($curl === false) {
-            throw new RuntimeException(
-                'Unable to connect to the PSGC address service.'
-            );
-        }
-
-        curl_setopt_array($curl, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 20,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_CAINFO => $caFile,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => [
-                'Accept: application/json'
-            ],
-        ]);
-
-        $response = curl_exec($curl);
-        $httpCode = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($curl);
-
-        
-
-        if ($response === false || $httpCode !== 200) {
-            error_log(
-                'PSGC API error: URL=' . $url .
-                ' | HTTP=' . $httpCode .
-                ' | cURL=' . $curlError
-            );
-
-            throw new RuntimeException(
-                'Unable to verify your address. Please try again later.'
-            );
-        }
-
-        $decoded = json_decode($response, true);
-
-        if (
-            !is_array($decoded) ||
-            !isset($decoded['data']) ||
-            !is_array($decoded['data'])
-        ) {
-            error_log('Invalid PSGC API response: ' . $url);
-
-            throw new RuntimeException(
-                'Invalid address information received from PSGC.'
-            );
-        }
-
-        return $decoded['data'];
+        throw new \RuntimeException(
+            'PSGC SSL certificate file is missing or unreadable.'
+        );
     }
+
+    $curl = curl_init($url);
+
+    if ($curl === false) {
+        throw new \RuntimeException(
+            'Unable to connect to the PSGC address service.'
+        );
+    }
+
+    curl_setopt_array($curl, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_CAINFO => $caFile,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => [
+            'Accept: application/json'
+        ],
+    ]);
+
+    $response = curl_exec($curl);
+
+    $httpCode = (int) curl_getinfo(
+        $curl,
+        CURLINFO_HTTP_CODE
+    );
+
+    $curlError = curl_error($curl);
+
+    curl_close($curl);
+
+    if ($response === false) {
+        error_log('PSGC API request failed: ' . $curlError);
+
+        throw new \RuntimeException(
+            'Unable to retrieve address information from the PSGC service.'
+        );
+    }
+
+    if ($httpCode < 200 || $httpCode >= 300) {
+        error_log(
+            'PSGC API returned HTTP status: ' . $httpCode
+            . ' URL: ' . $url
+        );
+
+        throw new \RuntimeException(
+            'The address verification service returned an error.'
+        );
+    }
+
+    $data = json_decode($response, true);
+
+    if (
+        !is_array($data) ||
+        !isset($data['data']) ||
+        !is_array($data['data'])
+    ) {
+        throw new \RuntimeException(
+            'Invalid response from the PSGC address service.'
+        );
+    }
+
+    return $data['data'];
+}
+
 
     /*
     |--------------------------------------------------------------------------
@@ -302,7 +307,9 @@ private function redirectToEnrollments(): void
 
             'gender_identity' => [
                 'Agender',
+                'Female/Woman',
                 'Genderqueer',
+                'Male/Man',
                 'Man',
                 'Non-binary',
                 'Transgender Man',
@@ -332,7 +339,7 @@ private function redirectToEnrollments(): void
                 $value !== '' &&
                 !in_array($value, $options, true)
             ) {
-                throw new RuntimeException(
+                throw new \RuntimeException(
                     'Invalid selection for ' .
                     str_replace('_', ' ', $field) . '.'
                 );
@@ -346,79 +353,91 @@ private function redirectToEnrollments(): void
     |--------------------------------------------------------------------------
     */
 
-    private function validateAddress(array $data): void
-    {
-        $province = trim((string) ($data['province'] ?? ''));
-        $city = trim((string) ($data['city'] ?? ''));
-        $barangay = trim((string) ($data['barangay'] ?? ''));
+   private function validateAddress(array $data): void
+{
+    $province = trim((string) ($data['province'] ?? ''));
+    $city = trim((string) ($data['city'] ?? ''));
+    $barangay = trim((string) ($data['barangay'] ?? ''));
 
-        if (
-            $province === '' ||
-            $city === '' ||
-            $barangay === ''
-        ) {
-            throw new RuntimeException(
-                'Please complete your Province, City/Municipality, and Barangay.'
-            );
-        }
-
-        if (
-            mb_strlen($province) > 150 ||
-            mb_strlen($city) > 150 ||
-            mb_strlen($barangay) > 150
-        ) {
-            throw new RuntimeException(
-                'Invalid address information.'
-            );
-        }
-
-        $provinces = $this->getPsgcItems(
-            '/regions/0300000000/provinces'
+    if (
+        $province === '' ||
+        $city === '' ||
+        $barangay === ''
+    ) {
+        throw new \RuntimeException(
+            'Please complete your Province, City/Municipality, and Barangay.'
         );
-
-        $provinceItem = $this->findPsgcItemByName(
-            $provinces,
-            $province
-        );
-
-        if ($provinceItem === false) {
-            throw new RuntimeException('Invalid province selected.');
-        }
-
-        $cities = $this->getPsgcItems(
-            '/provinces/' .
-            rawurlencode($provinceItem['code']) .
-            '/cities-municipalities'
-        );
-
-        $cityItem = $this->findPsgcItemByName(
-            $cities,
-            $city
-        );
-
-        if ($cityItem === false) {
-            throw new RuntimeException(
-                'The selected city or municipality does not belong to the selected province.'
-            );
-        }
-
-        $barangays = $this->getPsgcItems(
-            '/cities-municipalities/' .
-            rawurlencode($cityItem['code']) .
-            '/barangays'
-        );
-
-        $barangayItem = $this->findPsgcItemByName(
-            $barangays,
-            $barangay
-        );
-
-        if ($barangayItem === false) {
-            throw new RuntimeException(
-                'The selected barangay does not belong to the selected city or municipality.'
-            );
-        }
     }
+
+    if (
+        mb_strlen($province) > 150 ||
+        mb_strlen($city) > 150 ||
+        mb_strlen($barangay) > 150
+    ) {
+        throw new \RuntimeException(
+            'Invalid address information.'
+        );
+    }
+
+    $regionPath = '/regions/' .
+        rawurlencode(self::PROFILE_REGION);
+
+    // Validate province.
+    $provinces = $this->getPsgcItems(
+        $regionPath . '/provinces'
+    );
+
+    $provinceItem = $this->findPsgcItemByName(
+        $provinces,
+        $province
+    );
+
+    if ($provinceItem === false) {
+        throw new \RuntimeException(
+            'Invalid province selected.'
+        );
+    }
+
+    // Validate city or municipality under selected province.
+    $provincePath = $regionPath .
+        '/provinces/' .
+        rawurlencode(trim($provinceItem['name']));
+
+    $cities = $this->getPsgcItems(
+        $provincePath . '/cities-municipalities'
+    );
+
+    $cityItem = $this->findPsgcItemByName(
+        $cities,
+        $city
+    );
+
+    if ($cityItem === false) {
+        throw new \RuntimeException(
+            'The selected city or municipality does not belong to the selected province.'
+        );
+    }
+
+    // Validate barangay under selected city.
+    $cityPath = $provincePath .
+        '/cities-municipalities/' .
+        rawurlencode(trim($cityItem['name']));
+
+    $barangays = $this->getPsgcItems(
+        $cityPath . '/barangays'
+    );
+
+    $barangayItem = $this->findPsgcItemByName(
+        $barangays,
+        $barangay
+    );
+
+    if ($barangayItem === false) {
+        throw new \RuntimeException(
+            'The selected barangay does not belong to the selected city or municipality.'
+        );
+    }
+}
 
     /*
     |--------------------------------------------------------------------------
@@ -439,22 +458,22 @@ private function redirectToEnrollments(): void
         $file = $_FILES['profile_picture'];
 
         if ($file['error'] !== UPLOAD_ERR_OK) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'Profile picture upload failed.'
             );
         }
 
         if ($file['size'] > 2 * 1024 * 1024) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'Profile picture must not exceed 2MB.'
             );
         }
 
         if (!is_uploaded_file($file['tmp_name'])) {
-            throw new RuntimeException('Invalid uploaded file.');
+            throw new \RuntimeException('Invalid uploaded file.');
         }
 
-        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
         $mimeType = $finfo->file($file['tmp_name']);
 
         $allowedTypes = [
@@ -464,13 +483,13 @@ private function redirectToEnrollments(): void
         ];
 
         if (!isset($allowedTypes[$mimeType])) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'Only JPG, PNG, and WEBP images are allowed.'
             );
         }
 
         if (getimagesize($file['tmp_name']) === false) {
-            throw new RuntimeException('Invalid image file.');
+            throw new \RuntimeException('Invalid image file.');
         }
 
         $uploadDirectory =
@@ -481,7 +500,7 @@ private function redirectToEnrollments(): void
             !mkdir($uploadDirectory, 0755, true) &&
             !is_dir($uploadDirectory)
         ) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'Unable to create upload directory.'
             );
         }
@@ -493,7 +512,7 @@ private function redirectToEnrollments(): void
         $destination = $uploadDirectory . '/' . $fileName;
 
         if (!move_uploaded_file($file['tmp_name'], $destination)) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'Unable to save profile picture.'
             );
         }
@@ -529,47 +548,444 @@ private function redirectToEnrollments(): void
         }
     }
 
+    private function buildDeptCode(array $profile): string
+    {
+        foreach (['department_code', 'dept_code', 'college_code'] as $key) {
+            $val = trim((string) ($profile[$key] ?? ''));
+            if ($val !== '') {
+                return strtoupper($val);
+            }
+        }
+
+        $deptName = trim((string) ($profile['department_name'] ?? ''));
+        if ($deptName === '') {
+            return '';
+        }
+
+        $words = preg_split('/\s+/', $deptName) ?: [];
+        $skipWords = ['of', 'the', 'and', 'in', 'for'];
+        $initials = '';
+
+        foreach ($words as $word) {
+            $clean = preg_replace('/[^A-Za-z]/', '', $word);
+            if ($clean !== '' && !in_array(strtolower($clean), $skipWords, true)) {
+                $initials .= strtoupper(mb_substr($clean, 0, 1));
+            }
+        }
+
+        return $initials;
+    }
+
+    private function resolveYearLevel(array $profile, array $enrollmentHistory): int
+    {
+        foreach (['year_level', 'current_year_level', 'year'] as $key) {
+            if (isset($profile[$key]) && is_numeric($profile[$key])) {
+                $yr = (int) $profile[$key];
+                if ($yr > 0) {
+                    return $yr;
+                }
+            }
+        }
+
+        foreach ($enrollmentHistory as $row) {
+            foreach (['year_level', 'current_year_level', 'year'] as $key) {
+                if (isset($row[$key]) && is_numeric($row[$key])) {
+                    $yr = (int) $row[$key];
+                    if ($yr > 0) {
+                        return $yr;
+                    }
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | STUDENT DASHBOARD
+    |--------------------------------------------------------------------------
+    */
+
+    public function dashboard(): void
+    {
+        $userId = $this->checkStudentAccess();
+        $db = \Database::connect();
+
+        $profile = $this->studentModel->getMyProfile($userId);
+        if (!is_array($profile)) {
+            $profile = [];
+        }
+
+        try {
+            $profileStmt = $db->prepare("
+                SELECT
+                    s.student_id,
+                    s.user_id,
+                    s.student_number,
+                    s.first_name,
+                    s.middle_name,
+                    s.last_name,
+                    s.contact_number,
+                    s.profile_picture,
+                    u.email,
+                    p.program_code,
+                    p.program_name,
+                    d.department_name
+                FROM students s
+                LEFT JOIN users u
+                    ON u.user_id = s.user_id
+                LEFT JOIN programs p
+                    ON p.program_id = s.program_id
+                LEFT JOIN departments d
+                    ON d.department_id = p.department_id
+                WHERE s.user_id = :user_id
+                LIMIT 1
+            ");
+            $profileStmt->execute([':user_id' => $userId]);
+            $dbProfile = $profileStmt->fetch(\PDO::FETCH_ASSOC);
+
+            if (is_array($dbProfile) && !empty($dbProfile)) {
+                foreach ($dbProfile as $key => $val) {
+                    if (
+                        !isset($profile[$key]) ||
+                        $profile[$key] === null ||
+                        (is_string($profile[$key]) && trim($profile[$key]) === '')
+                    ) {
+                        $profile[$key] = $val;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Dashboard profile enrichment notice: ' . $e->getMessage());
+        }
+
+        $lastName = trim((string) ($profile['last_name'] ?? ''));
+        $firstName = trim((string) ($profile['first_name'] ?? ''));
+        $middleName = trim((string) ($profile['middle_name'] ?? ''));
+        $nameParts = [];
+        if ($lastName !== '' && $firstName !== '') {
+            $nameParts[] = "{$lastName}, {$firstName}";
+        } elseif ($lastName !== '') {
+            $nameParts[] = $lastName;
+        } elseif ($firstName !== '') {
+            $nameParts[] = $firstName;
+        }
+        if ($middleName !== '') {
+            $nameParts[] = $middleName;
+        }
+        $profile['full_name'] = implode(' ', $nameParts);
+
+        $enrollmentHistory = $this->enrollmentModel->getMyEnrollments($userId);
+        if (!is_array($enrollmentHistory)) {
+            $enrollmentHistory = [];
+        }
+
+        foreach ($enrollmentHistory as &$row) {
+            $sy = trim((string) ($row['school_year'] ?? ''));
+            $sem = trim((string) ($row['semester_name'] ?? ''));
+            if (empty($row['term_label'])) {
+                $row['term_label'] = trim("{$sy}, {$sem}", ', ');
+            }
+        }
+        unset($row);
+
+        $deptCode = $this->buildDeptCode($profile);
+        $progCode = strtoupper(trim((string) ($profile['program_code'] ?? $profile['course_code'] ?? '')));
+        $yearLevel = $this->resolveYearLevel($profile, $enrollmentHistory);
+        $yearLabel = $yearLevel > 0 ? "YEAR {$yearLevel}" : '';
+
+        $deptProgYrParts = array_filter([
+            $deptCode,
+            $progCode,
+            $yearLabel,
+        ], static fn(string $v): bool => $v !== '');
+
+        $profile['department_code'] = $deptCode;
+        $profile['year_level'] = $yearLevel;
+        $profile['dept_program_year'] = !empty($deptProgYrParts)
+            ? implode(' / ', $deptProgYrParts)
+            : 'N/A';
+
+        if (empty($profile['photo_url']) && !empty($profile['profile_picture'])) {
+            $profile['photo_url'] = '/uploads/profile_pictures/' . basename((string) $profile['profile_picture']);
+        }
+
+        $studentId = (int) ($profile['student_id'] ?? 0);
+
+        $activeTerm = null;
+        try {
+            $activeTerm = $db->query("
+                SELECT
+                    sem.semester_id,
+                    sem.semester_name,
+                    sy.school_year_id,
+                    sy.school_year
+                FROM semesters sem
+                INNER JOIN school_years sy
+                    ON sy.school_year_id = sem.school_year_id
+                ORDER BY
+                    CASE
+                        WHEN LOWER(COALESCE(sem.status, '')) IN ('active', 'current', 'open') THEN 0
+                        WHEN LOWER(COALESCE(sy.status, '')) IN ('active', 'current', 'open') THEN 1
+                        ELSE 2
+                    END,
+                    sy.school_year DESC,
+                    sem.semester_id DESC
+                LIMIT 1
+            ")->fetch(\PDO::FETCH_ASSOC) ?: null;
+        } catch (\Throwable $e) {
+            error_log('Active term query notice: ' . $e->getMessage());
+        }
+
+        $schoolYearId = isset($activeTerm['school_year_id']) ? (int) $activeTerm['school_year_id'] : 0;
+        $semesterId = isset($activeTerm['semester_id']) ? (int) $activeTerm['semester_id'] : 0;
+        $activeTermLabel = trim(
+            trim((string) ($activeTerm['school_year'] ?? '')) . ', ' .
+            trim((string) ($activeTerm['semester_name'] ?? '')),
+            ', '
+        );
+        if ($activeTermLabel === '') {
+            $activeTermLabel = 'Current Term';
+        }
+
+        $clearanceItems = [];
+        if ($studentId > 0 && $schoolYearId > 0 && $semesterId > 0) {
+            try {
+                $clearanceStmt = $db->prepare("
+                    SELECT
+                        co.clearance_office_id,
+                        co.office_name,
+                        co.room_location,
+                        COALESCE(sc.status, 'not_yet_cleared') AS status,
+                        sc.remarks,
+                        sc.cleared_at
+                    FROM clearance_offices co
+                    LEFT JOIN student_clearances sc
+                        ON sc.clearance_office_id = co.clearance_office_id
+                        AND sc.student_id = :student_id
+                        AND sc.school_year_id = :school_year_id
+                        AND sc.semester_id = :semester_id
+                    WHERE co.is_active = 1
+                    ORDER BY co.sort_order ASC, co.clearance_office_id ASC
+                ");
+                $clearanceStmt->execute([
+                    ':student_id'     => $studentId,
+                    ':school_year_id' => $schoolYearId,
+                    ':semester_id'    => $semesterId,
+                ]);
+                $clearanceItems = $clearanceStmt->fetchAll(\PDO::FETCH_ASSOC);
+
+                foreach ($clearanceItems as &$item) {
+                    $item['location'] = trim((string) ($item['room_location'] ?? ''));
+                    $stLower = strtolower(trim((string) ($item['status'] ?? '')));
+                    $item['status'] = match ($stLower) {
+                        'cleared' => 'Cleared',
+                        'not_yet_cleared', 'not yet cleared', 'pending', '' => 'Not Yet Cleared',
+                        default => ucwords(str_replace('_', ' ', $stLower)),
+                    };
+                }
+                unset($item);
+            } catch (\PDOException $e) {
+                if ($e->getCode() !== '42S02') {
+                    throw $e;
+                }
+                error_log('Clearance table notice: ' . $e->getMessage());
+                $clearanceItems = [];
+            }
+        }
+
+        $flashSuccess = $_SESSION['flash_success'] ?? null;
+        $flashError = $_SESSION['flash_error'] ?? null;
+        unset($_SESSION['flash_success'], $_SESSION['flash_error']);
+
+        $this->renderStudentView('student_portal/dashboard', [
+            'title'             => 'Dashboard',
+            'student'           => $profile,
+            'enrollmentHistory' => $enrollmentHistory,
+            'clearanceItems'    => $clearanceItems,
+            'activeTermLabel'   => $activeTermLabel,
+            'flashSuccess'      => $flashSuccess,
+            'flashError'        => $flashError,
+        ]);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | STUDENT PROFILE
     |--------------------------------------------------------------------------
     */
+public function profile(): void
+{
+    $userId = $this->checkStudentAccess();
 
-    public function profile(): void
-    {
-        $userId = $this->checkStudentAccess();
+    $student = $this->studentModel->getMyProfile($userId);
 
-        $student = $this->studentModel->getMyProfile($userId);
+    $message = $_SESSION['profile_message'] ?? null;
+    $messageType = $_SESSION['profile_message_type'] ?? 'success';
+    $missingFields = $_SESSION['profile_missing_fields'] ?? [];
 
-        if (!$student) {
-            $this->view('student_portal/profile', [
-                'student' => false,
-                'message' => 'Student profile not found.',
-                'messageType' => 'error',
-                'missingFields' => []
-            ]);
+    unset(
+        $_SESSION['profile_message'],
+        $_SESSION['profile_message_type'],
+        $_SESSION['profile_missing_fields']
+    );
 
+    $csrfToken = $this->getCsrfToken();
+
+    $this->renderStudentView('student_portal/profile', [
+        'title' => 'My Profile',
+        'student' => $student,
+        'message' => $message,
+        'messageType' => $messageType,
+        'missingFields' => $missingFields,
+        'csrfToken' => $csrfToken,
+    ]);
+}   
+    
+public function profileAddressOptions(): void
+{
+    $this->checkStudentAccess();
+
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, private');
+
+    try {
+        $type = trim((string) ($_GET['type'] ?? ''));
+        $regionPath = '/regions/' .
+            rawurlencode(self::PROFILE_REGION);
+
+        if ($type === 'provinces') {
+            $items = $this->getPsgcItems(
+                $regionPath . '/provinces'
+            );
+
+        } elseif ($type === 'cities') {
+            $province = trim((string) ($_GET['province'] ?? ''));
+
+            if ($province === '') {
+                http_response_code(400);
+                echo json_encode(['error' => 'Province is required.']);
+                return;
+            }
+
+            $provinces = $this->getPsgcItems(
+                $regionPath . '/provinces'
+            );
+
+            $provinceItem = $this->findPsgcItemByName(
+                $provinces,
+                $province
+            );
+
+            if ($provinceItem === false) {
+                http_response_code(400);
+                echo json_encode(['error' => 'Invalid province.']);
+                return;
+            }
+
+            $provincePath = $regionPath .
+                '/provinces/' .
+                rawurlencode(trim($provinceItem['name']));
+
+            $items = $this->getPsgcItems(
+                $provincePath . '/cities-municipalities'
+            );
+
+        } elseif ($type === 'barangays') {
+            $province = trim((string) ($_GET['province'] ?? ''));
+            $city = trim((string) ($_GET['city'] ?? ''));
+
+            if ($province === '' || $city === '') {
+                http_response_code(400);
+                echo json_encode([
+                    'error' => 'Province and city are required.'
+                ]);
+                return;
+            }
+
+            $provinces = $this->getPsgcItems(
+                $regionPath . '/provinces'
+            );
+
+            $provinceItem = $this->findPsgcItemByName(
+                $provinces,
+                $province
+            );
+
+            if ($provinceItem === false) {
+                http_response_code(400);
+                echo json_encode(['error' => 'Invalid province.']);
+                return;
+            }
+
+            $provincePath = $regionPath .
+                '/provinces/' .
+                rawurlencode(trim($provinceItem['name']));
+
+            $cities = $this->getPsgcItems(
+                $provincePath . '/cities-municipalities'
+            );
+
+            $cityItem = $this->findPsgcItemByName(
+                $cities,
+                $city
+            );
+
+            if ($cityItem === false) {
+                http_response_code(400);
+                echo json_encode(['error' => 'Invalid city or municipality.']);
+                return;
+            }
+
+            $cityPath = $provincePath .
+                '/cities-municipalities/' .
+                rawurlencode(trim($cityItem['name']));
+
+            $items = $this->getPsgcItems(
+                $cityPath . '/barangays'
+            );
+
+        } else {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid address request type.']);
             return;
         }
 
-        $message = $_SESSION['profile_message'] ?? null;
-        $messageType = $_SESSION['profile_message_type'] ?? 'success';
-        $missingFields = $_SESSION['profile_missing_fields'] ?? [];
+        $names = [];
 
-        unset(
-            $_SESSION['profile_message'],
-            $_SESSION['profile_message_type'],
-            $_SESSION['profile_missing_fields']
+        foreach ($items as $item) {
+            if (isset($item['name'])) {
+                $name = trim((string) $item['name']);
+
+                if ($name !== '') {
+                    $names[] = $name;
+                }
+            }
+        }
+
+        echo json_encode(
+            ['data' => $names],
+            JSON_HEX_TAG
+            | JSON_HEX_AMP
+            | JSON_HEX_APOS
+            | JSON_HEX_QUOT
+            | JSON_THROW_ON_ERROR
         );
 
-        $this->view('student_portal/profile', [
-            'student' => $student,
-            'message' => $message,
-            'messageType' => $messageType,
-            'missingFields' => $missingFields,
-            'csrfToken' => $this->getCsrfToken()
+    } catch (\Throwable $e) {
+        error_log(
+            'Student Profile PSGC Error: ' . $e->getMessage()
+        );
+
+        http_response_code(500);
+
+        echo json_encode([
+            'error' => 'Unable to load address options.'
         ]);
     }
+}
+
 
     /*
     |--------------------------------------------------------------------------
@@ -606,14 +1022,18 @@ private function redirectToEnrollments(): void
             $this->redirectToProfile();
         }
 
+        $rawContact = trim((string) ($_POST['contact_number'] ?? ''));
+        $cleanContact = preg_replace('/^\+?63\s*/', '', $rawContact);
+
         $data = [
             'first_name' => $student['first_name'] ?? '',
             'middle_name' => trim((string) ($_POST['middle_name'] ?? '')),
             'last_name' => $student['last_name'] ?? '',
+            'ext_name' => trim((string) ($_POST['ext_name'] ?? $student['ext_name'] ?? 'None')),
 
-            'birth_date' => trim((string) ($_POST['birth_date'] ?? '')),
+            'birth_date' => trim((string) ($student['birth_date'] ?? $_POST['birth_date'] ?? '')),
             'email' => trim((string) ($_POST['email'] ?? '')),
-            'contact_number' => trim((string) ($_POST['contact_number'] ?? '')),
+            'contact_number' => trim((string) $cleanContact),
 
             'sex_at_birth' => trim((string) ($_POST['sex_at_birth'] ?? '')),
             'birth_place' => trim((string) ($_POST['birth_place'] ?? '')),
@@ -633,7 +1053,6 @@ private function redirectToEnrollments(): void
             'zip_code' => trim((string) ($_POST['zip_code'] ?? ''))
         ];
 
-        // Check every required field and report all missing fields.
         $missingFields = $this->getMissingRequiredFields($data);
 
         if (!empty($missingFields)) {
@@ -647,7 +1066,6 @@ private function redirectToEnrollments(): void
             $this->redirectToProfile();
         }
 
-        // Validate email.
         if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
             $this->setProfileMessage(
                 'Please enter a valid email address.',
@@ -657,8 +1075,7 @@ private function redirectToEnrollments(): void
             $this->redirectToProfile();
         }
 
-        // Validate birth date.
-        $date = DateTime::createFromFormat('Y-m-d', $data['birth_date']);
+        $date = \DateTime::createFromFormat('Y-m-d', $data['birth_date']);
 
         if (
             !$date ||
@@ -688,19 +1105,19 @@ private function redirectToEnrollments(): void
             $this->validateProfileDropdowns($data);
 
             if (mb_strlen($data['house_lot_no']) > 300) {
-                throw new RuntimeException(
+                throw new \RuntimeException(
                     'House No. / Lot No. / Street must not exceed 300 characters.'
                 );
             }
 
             if (mb_strlen($data['religion']) > 100) {
-                throw new RuntimeException(
+                throw new \RuntimeException(
                     'Religion must not exceed 100 characters.'
                 );
             }
 
             if (mb_strlen($data['zip_code']) > 10) {
-                throw new RuntimeException(
+                throw new \RuntimeException(
                     'ZIP Code must not exceed 10 characters.'
                 );
             }
@@ -716,7 +1133,7 @@ private function redirectToEnrollments(): void
             );
 
             if (!$updated) {
-                throw new RuntimeException(
+                throw new \RuntimeException(
                     'Unable to update student profile.'
                 );
             }
@@ -731,7 +1148,7 @@ private function redirectToEnrollments(): void
                 'success'
             );
 
-        } catch (Throwable $e) {
+        } catch (\Throwable $e) {
             if (
                 $newPicture &&
                 $newPicture !== $oldPicture
@@ -751,7 +1168,7 @@ private function redirectToEnrollments(): void
             );
 
             $this->setProfileMessage(
-                $e instanceof RuntimeException
+                $e instanceof \RuntimeException
                     ? $e->getMessage()
                     : 'An unexpected error occurred while updating your profile.',
                 'error'
@@ -767,392 +1184,49 @@ private function redirectToEnrollments(): void
     |--------------------------------------------------------------------------
     */
 
+    public function enrollments(): void
+    {
+        $userId = $this->checkStudentAccess();
 
-
-
-
-public function enrollments(): void
-{
-    $userId = $this->checkStudentAccess();
-
-    $student = $this->studentModel->getMyProfile($userId);
-
-    $enrollments = $this->enrollmentModel->getMyEnrollments($userId);
-
-    /*
-    |--------------------------------------------------------------------------
-    | LOAD DOCUMENTS FOR EACH ENROLLMENT
-    |--------------------------------------------------------------------------
-    |
-    | Applicant admission documents:
-    |   applicant_documents
-    |   applicant_document_reviews
-    |
-    | Legacy enrollment documents:
-    |   student_documents
-    |   document_reviews
-    |
-    */
-
-    foreach ($enrollments as $index => $enrollment) {
-
-        $enrollmentId = (int) ($enrollment['enrollment_id'] ?? 0);
-
-        $applicationId = (int) (
-            $enrollment['source_application_id'] ?? 0
-        );
-
-        if ($applicationId > 0) {
-
-            // Documents submitted during applicant registration.
-            $enrollments[$index]['latest_documents'] =
-                $this->documentModel->getLatestApplicantDocuments(
-                    $applicationId
-                );
-
-            // Applicant document review history.
-            $enrollments[$index]['document_history'] =
-                $this->documentModel->getApplicantDocumentHistory(
-                    $applicationId
-                );
-
-            $enrollments[$index]['document_source'] = 'applicant';
-
-        } else {
-
-            // Preserve the existing student enrollment document workflow.
-            $enrollments[$index]['latest_documents'] =
-                $this->documentModel->getLatestDocuments(
-                    $enrollmentId
-                );
-
-            $enrollments[$index]['document_history'] =
-                $this->documentModel->getDocumentHistory(
-                    $enrollmentId
-                );
-
-            $enrollments[$index]['document_source'] = 'student';
-        }
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | AVAILABLE SECTIONS
-    |--------------------------------------------------------------------------
-    */
-
-    $availableSections = [];
-
-    if ($student) {
-        $availableSections = $this->sectionModel->getAvailableForStudent(
-            (int) $student['student_id']
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | SESSION MESSAGES
-    |--------------------------------------------------------------------------
-    */
-
-    $message = $_SESSION['enrollment_message'] ?? null;
-
-    $messageType = $_SESSION['enrollment_message_type'] ?? 'success';
-
-    unset(
-        $_SESSION['enrollment_message'],
-        $_SESSION['enrollment_message_type']
-    );
-
-    /*
-    |--------------------------------------------------------------------------
-    | LOAD VIEW
-    |--------------------------------------------------------------------------
-    */
-
-    $this->view('student_portal/enrollments', [
-        'student' => $student,
-        'enrollments' => $enrollments,
-        'availableSections' => $availableSections,
-        'documentCsrfToken' => $this->getDocumentCsrfToken(),
-        'message' => $message,
-        'messageType' => $messageType,
-    ]);
-}
-
-
-/*
-|--------------------------------------------------------------------------
-| STUDENT ENROLLMENT APPLICATION
-|--------------------------------------------------------------------------
-*/
-
-public function applyForEnrollment(): void
-{
-    $userId = $this->checkStudentAccess();
-    $storedPaths = [];
-
-    try {
-        // Validate request method.
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            throw new RuntimeException('Invalid request method.');
-        }
-
-        // Validate CSRF token.
-        if (!$this->validateDocumentCsrfToken()) {
-            throw new RuntimeException(
-                'Your session has expired. Please try again.'
-            );
-        }
-
-        // Resolve student using the logged-in account.
+        $enrollments = $this->enrollmentModel->getMyEnrollments($userId);
         $student = $this->studentModel->getMyProfile($userId);
 
-        if (!$student) {
-            throw new RuntimeException(
-                'Student profile not found.'
-            );
-        }
-
-        // Validate selected section.
-        $sectionId = filter_var(
-            $_POST['section_id'] ?? null,
-            FILTER_VALIDATE_INT
-        );
-
-        if (!$sectionId || $sectionId < 1) {
-            throw new RuntimeException(
-                'Please select a valid section.'
-            );
-        }
-
-        // Required document types.
-        $requiredDocuments = [
-            'birth_certificate',
-            'form_138',
-            'good_moral',
-            'transfer_credentials',
-            'id_picture',
-        ];
-
-        if (
-            !isset($_FILES['documents']) ||
-            !is_array($_FILES['documents'])
-        ) {
-            throw new RuntimeException(
-                'Please upload all required documents.'
-            );
-        }
-
-        $fileInput = $_FILES['documents'];
-        $validatedUploads = [];
-
-        $maxFileSize = 5 * 1024 * 1024;
-
-        $mimeExtensions = [
-            'application/pdf' => 'pdf',
-            'image/jpeg' => 'jpg',
-            'image/png' => 'png',
-        ];
-
-        // Validate all files before moving any file.
-        foreach ($requiredDocuments as $type) {
-
-            if (
-                !isset(
-                    $fileInput['name'][$type],
-                    $fileInput['tmp_name'][$type],
-                    $fileInput['error'][$type],
-                    $fileInput['size'][$type]
-                )
-            ) {
-                throw new RuntimeException(
-                    'Missing required document: ' . $type
-                );
-            }
-
-            $originalName = (string) $fileInput['name'][$type];
-            $temporaryPath = (string) $fileInput['tmp_name'][$type];
-            $uploadError = (int) $fileInput['error'][$type];
-            $fileSize = (int) $fileInput['size'][$type];
-
-            if ($uploadError !== UPLOAD_ERR_OK) {
-                throw new RuntimeException(
-                    'There was a problem uploading ' . $type .
-                    '. Please check the file and try again.'
-                );
-            }
-
-            if (
-                $temporaryPath === '' ||
-                !is_uploaded_file($temporaryPath)
-            ) {
-                throw new RuntimeException(
-                    'Invalid uploaded file: ' . $type
-                );
-            }
-
-            if ($fileSize <= 0 || $fileSize > $maxFileSize) {
-                throw new RuntimeException(
-                    'Each document must not exceed 5 MB.'
-                );
-            }
-
-            // Detect actual MIME type.
-            $finfo = finfo_open(FILEINFO_MIME_TYPE);
-
-            if ($finfo === false) {
-                throw new RuntimeException(
-                    'Unable to validate uploaded files.'
-                );
-            }
-
-            $mimeType = finfo_file($finfo, $temporaryPath);
-            finfo_close($finfo);
-
-           
-
-            if (
-                !is_string($mimeType) ||
-                !isset($mimeExtensions[$mimeType])
-            ) {
-                throw new RuntimeException(
-                    'Only PDF, JPG, JPEG, and PNG files are allowed.'
-                );
-            }
-
-            // ID picture must be an image.
-            if (
-                $type === 'id_picture' &&
-                !in_array($mimeType, [
-                    'image/jpeg',
-                    'image/png'
-                ], true)
-            ) {
-                throw new RuntimeException(
-                    'The ID Picture must be JPG, JPEG, or PNG.'
-                );
-            }
-
-            // Sanitize original filename.
-            $originalName = basename(
-                str_replace('\\', '/', $originalName)
-            );
-
-            $originalName = substr($originalName, 0, 255);
-
-            if ($originalName === '') {
-                throw new RuntimeException(
-                    'Invalid original filename.'
-                );
-            }
-
-            $validatedUploads[$type] = [
-                'temporary_path' => $temporaryPath,
-                'original_filename' => $originalName,
-                'mime_type' => $mimeType,
-                'file_size' => $fileSize,
-                'extension' => $mimeExtensions[$mimeType],
-            ];
-        }
-
-        // Private document storage directory.
-        $storageDirectory = dirname(__DIR__, 4)
-            . '/storage/app/student_documents';
-
-        if (
-            !is_dir($storageDirectory) &&
-            !mkdir($storageDirectory, 0700, true) &&
-            !is_dir($storageDirectory)
-        ) {
-            throw new RuntimeException(
-                'Unable to create private document storage.'
-            );
-        }
-
-        if (!is_writable($storageDirectory)) {
-            throw new RuntimeException(
-                'Private document storage is not writable.'
-            );
-        }
-
-        $documentRecords = [];
-
-        // Move validated files to private storage.
-        foreach ($validatedUploads as $type => $upload) {
-
-            $storedFilename = bin2hex(random_bytes(16))
-                . '.'
-                . $upload['extension'];
-
-            $destination = $storageDirectory
-                . DIRECTORY_SEPARATOR
-                . $storedFilename;
-
-            if (
-                !move_uploaded_file(
-                    $upload['temporary_path'],
-                    $destination
-                )
-            ) {
-                throw new RuntimeException(
-                    'Unable to save one of the uploaded documents.'
-                );
-            }
-
-            $storedPaths[] = $destination;
-
-            $documentRecords[] = [
-                'document_type' => $type,
-                'original_filename' => $upload['original_filename'],
-                'stored_filename' => $storedFilename,
-                'mime_type' => $upload['mime_type'],
-                'file_size' => $upload['file_size'],
-            ];
-        }
-
-        // Create enrollment and all document records
-        // in one database transaction.
-        $enrollmentId = $this->enrollmentModel
-            ->createStudentApplication(
-                (int) $student['student_id'],
-                (int) $sectionId,
-                $documentRecords
-            );
-
-        // Rotate CSRF token after successful submission.
-        unset($_SESSION['document_csrf_token']);
-
-        $this->setEnrollmentMessage(
-            'Your enrollment application and required documents '
-            . 'have been submitted successfully. '
-            . 'Please wait for the Registrar to review your documents.',
-            'success'
-        );
-
-    } catch (Throwable $e) {
-
-        // Remove moved files if the application failed.
-        foreach ($storedPaths as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
-
-        error_log(
-            'Student enrollment application error: '
-            . $e->getMessage()
-        );
-
-        $message = $e instanceof RuntimeException
-            ? $e->getMessage()
-            : 'Unable to submit your enrollment application. Please try again.';
-
-        $this->setEnrollmentMessage($message, 'error');
+        $this->renderStudentView('student_portal/enrollments', [
+            'title'       => 'My Enrollment',
+            'enrollments' => is_array($enrollments) ? $enrollments : [],
+            'student'     => is_array($student) ? $student : [],
+        ]);
     }
 
-    $this->redirectToEnrollments();
-}
+    public function applyForEnrollment(): void
+    {
+        $this->checkStudentAccess();
+        $_SESSION['flash_error'] = 'Enrollment application action is not yet implemented.';
+        header('Location: /student-portal/enrollments');
+        exit;
+    }
+
+    public function reuploadDocument(): void
+    {
+        $this->checkStudentAccess();
+        $_SESSION['flash_error'] = 'Document reupload action is not yet implemented.';
+        header('Location: /student-portal/profile');
+        exit;
+    }
+
+    public function viewApplicantDocument(): void
+    {
+        $this->checkStudentAccess();
+        http_response_code(404);
+        echo 'Document preview not available.';
+    }
+
+    public function downloadApplicantDocument(): void
+    {
+        $this->checkStudentAccess();
+        http_response_code(404);
+        echo 'Document download not available.';
+    }
 
     /*
     |--------------------------------------------------------------------------
@@ -1160,255 +1234,15 @@ public function applyForEnrollment(): void
     |--------------------------------------------------------------------------
     */
 
-
-
-/*
-|--------------------------------------------------------------------------
-| RE-UPLOAD REJECTED STUDENT DOCUMENT
-|--------------------------------------------------------------------------
-*/
-
-public function reuploadDocument(): void
-{
-    $userId = $this->checkStudentAccess();
-    $storedPath = null;
-
-    try {
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            throw new RuntimeException('Invalid request method.');
-        }
-
-        if (!$this->validateDocumentCsrfToken()) {
-            throw new RuntimeException(
-                'Your session has expired. Please try again.'
-            );
-        }
-
-        $documentId = filter_var(
-            $_POST['document_id'] ?? null,
-            FILTER_VALIDATE_INT
-        );
-
-        if (!$documentId || $documentId < 1) {
-            throw new RuntimeException('Invalid document information.');
-        }
-
-        // Verify that the document belongs to the logged-in student.
-        $document = $this->documentModel->findForStudent(
-            (int) $documentId,
-            $userId
-        );
-
-        if (!$document) {
-            throw new RuntimeException('Document not found.');
-        }
-
-        // Only rejected documents may be re-uploaded.
-        if (strtolower($document['document_status']) !== 'rejected') {
-            throw new RuntimeException(
-                'Only rejected documents can be re-uploaded.'
-            );
-        }
-
-        // Do not allow re-upload after the enrollment is no longer pending.
-        if (strtolower($document['enrollment_status']) !== 'pending') {
-            throw new RuntimeException(
-                'Documents can only be re-uploaded while the application is pending.'
-            );
-        }
-
-        $enrollmentId = (int) $document['enrollment_id'];
-        $documentType = $document['document_type'];
-
-        // Verify that this is still the latest upload of this document type.
-        $latestDocuments = $this->documentModel->getLatestDocuments(
-            $enrollmentId
-        );
-
-        $isLatest = false;
-
-        foreach ($latestDocuments as $latest) {
-            if (
-                $latest['document_type'] === $documentType &&
-                (int) $latest['document_id'] === (int) $documentId
-            ) {
-                $isLatest = true;
-                break;
-            }
-        }
-
-        if (!$isLatest) {
-            throw new RuntimeException(
-                'This document has already been replaced. Please refresh the page.'
-            );
-        }
-
-        // Validate uploaded file.
-        if (
-            !isset($_FILES['document_file']) ||
-            !is_array($_FILES['document_file'])
-        ) {
-            throw new RuntimeException('Please select a file to upload.');
-        }
-
-        $file = $_FILES['document_file'];
-
-        $uploadError = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
-        $temporaryPath = (string) ($file['tmp_name'] ?? '');
-        $originalName = (string) ($file['name'] ?? '');
-        $fileSize = (int) ($file['size'] ?? 0);
-
-        if ($uploadError !== UPLOAD_ERR_OK) {
-            throw new RuntimeException(
-                'There was a problem uploading the document. Please try again.'
-            );
-        }
-
-        if (
-            $temporaryPath === '' ||
-            !is_uploaded_file($temporaryPath)
-        ) {
-            throw new RuntimeException('Invalid uploaded file.');
-        }
-
-        $maxFileSize = 5 * 1024 * 1024;
-
-        if ($fileSize <= 0 || $fileSize > $maxFileSize) {
-            throw new RuntimeException(
-                'The document must not exceed 5 MB.'
-            );
-        }
-
-        $mimeExtensions = [
-            'application/pdf' => 'pdf',
-            'image/jpeg' => 'jpg',
-            'image/png' => 'png',
-        ];
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-
-        if ($finfo === false) {
-            throw new RuntimeException(
-                'Unable to validate the uploaded file.'
-            );
-        }
-
-        $mimeType = finfo_file($finfo, $temporaryPath);
-        finfo_close($finfo);
-
-        if (
-            !is_string($mimeType) ||
-            !isset($mimeExtensions[$mimeType])
-        ) {
-            throw new RuntimeException(
-                'Only PDF, JPG, JPEG, and PNG files are allowed.'
-            );
-        }
-
-        // ID pictures must be image files.
-        if (
-            $documentType === 'id_picture' &&
-            !in_array($mimeType, ['image/jpeg', 'image/png'], true)
-        ) {
-            throw new RuntimeException(
-                'The ID Picture must be JPG, JPEG, or PNG.'
-            );
-        }
-
-        $originalName = basename(
-            str_replace('\\', '/', $originalName)
-        );
-
-        $originalName = substr($originalName, 0, 255);
-
-        if ($originalName === '') {
-            throw new RuntimeException('Invalid original filename.');
-        }
-
-        // Use the same private storage directory as the initial upload.
-        $storageDirectory = dirname(__DIR__, 4)
-            . '/storage/app/student_documents';
-
-        if (
-            !is_dir($storageDirectory) &&
-            !mkdir($storageDirectory, 0700, true) &&
-            !is_dir($storageDirectory)
-        ) {
-            throw new RuntimeException(
-                'Unable to create private document storage.'
-            );
-        }
-
-        if (!is_writable($storageDirectory)) {
-            throw new RuntimeException(
-                'Private document storage is not writable.'
-            );
-        }
-
-        $storedFilename = bin2hex(random_bytes(16))
-            . '.'
-            . $mimeExtensions[$mimeType];
-
-        $destination = $storageDirectory
-            . DIRECTORY_SEPARATOR
-            . $storedFilename;
-
-        if (!move_uploaded_file($temporaryPath, $destination)) {
-            throw new RuntimeException(
-                'Unable to save the uploaded document.'
-            );
-        }
-
-        $storedPath = $destination;
-
-        // Create a NEW document record.
-        // The previous rejected upload and review history are preserved.
-        $this->documentModel->create([
-            'enrollment_id' => $enrollmentId,
-            'document_type' => $documentType,
-            'original_filename' => $originalName,
-            'stored_filename' => $storedFilename,
-            'mime_type' => $mimeType,
-            'file_size' => $fileSize,
-        ]);
-
-        unset($_SESSION['document_csrf_token']);
-
-        $this->setEnrollmentMessage(
-            'Your replacement document has been uploaded successfully. '
-            . 'Please wait for the Registrar to review it.',
-            'success'
-        );
-
-    } catch (Throwable $e) {
-
-        if ($storedPath !== null && is_file($storedPath)) {
-            unlink($storedPath);
-        }
-
-        error_log(
-            'Student document re-upload error: '
-            . $e->getMessage()
-        );
-
-        $message = $e instanceof RuntimeException
-            ? $e->getMessage()
-            : 'Unable to re-upload the document. Please try again.';
-
-        $this->setEnrollmentMessage($message, 'error');
-    }
-
-    $this->redirectToEnrollments();
-}
-
     public function grades(): void
     {
         $userId = $this->checkStudentAccess();
 
         $grades = $this->gradeModel->getMyGrades($userId);
 
-        $this->view('student_portal/grades', [
-            'grades' => $grades
+        $this->renderStudentView('student_portal/grades', [
+            'title' => 'My Grades',
+            'grades' => is_array($grades) ? $grades : []
         ]);
     }
 
@@ -1424,8 +1258,9 @@ public function reuploadDocument(): void
 
         $assessments = $this->assessmentModel->getMyAssessments($userId);
 
-        $this->view('student_portal/assessment', [
-            'assessments' => $assessments
+        $this->renderStudentView('student_portal/assessment', [
+            'title' => 'My Assessment',
+            'assessments' => is_array($assessments) ? $assessments : []
         ]);
     }
 
@@ -1441,8 +1276,9 @@ public function reuploadDocument(): void
 
         $payments = $this->paymentModel->getMyPayments($userId);
 
-        $this->view('student_portal/payments', [
-            'payments' => $payments
+        $this->renderStudentView('student_portal/payments', [
+            'title' => 'My Payments',
+            'payments' => is_array($payments) ? $payments : []
         ]);
     }
 
@@ -1458,152 +1294,9 @@ public function reuploadDocument(): void
 
         $schedules = $this->scheduleModel->getMySchedule($userId);
 
-        $this->view('student_portal/class_schedule', [
-            'schedules' => $schedules
+        $this->renderStudentView('student_portal/class_schedule', [
+            'title' => 'My Class Schedule',
+            'schedules' => is_array($schedules) ? $schedules : []
         ]);
-    }
-    /*
-    |--------------------------------------------------------------------------
-    | VIEW / DOWNLOAD APPLICANT DOCUMENTS
-    |--------------------------------------------------------------------------
-    */
-
-    public function viewApplicantDocument(): void
-    {
-        $this->serveApplicantDocument(false);
-    }
-
-    public function downloadApplicantDocument(): void
-    {
-        $this->serveApplicantDocument(true);
-    }
-
-    private function serveApplicantDocument(bool $download): void
-    {
-        // Verify that the logged-in account is a Student.
-        $userId = $this->checkStudentAccess();
-
-        $documentId = filter_input(
-            INPUT_GET,
-            'id',
-            FILTER_VALIDATE_INT
-        );
-
-        if (!$documentId || $documentId <= 0) {
-            http_response_code(404);
-            exit('Document not found.');
-        }
-
-        // Verify document ownership before accessing the private file.
-        $applicantDocumentModel = new \ApplicantDocument();
-
-        $document = $applicantDocumentModel->findOwnedDocument(
-            (int) $documentId,
-            $userId
-        );
-
-        if (!$document) {
-            http_response_code(404);
-            exit('Document not found.');
-        }
-
-        // Applicant documents are stored outside the public directory.
-        $storageDirectory = BASE_PATH . '/storage/applicant_documents';
-
-        $realDirectory = realpath($storageDirectory);
-
-        if ($realDirectory === false) {
-            http_response_code(404);
-            exit('Document file not found.');
-        }
-
-        $storedFilename = (string) $document['stored_filename'];
-
-        // Reject filenames containing directory traversal.
-        if (
-            $storedFilename === '' ||
-            basename($storedFilename) !== $storedFilename
-        ) {
-            http_response_code(404);
-            exit('Document file not found.');
-        }
-
-        $filePath = realpath(
-            $realDirectory . DIRECTORY_SEPARATOR . $storedFilename
-        );
-
-        // Ensure the resolved file remains inside the private directory.
-        if (
-            $filePath === false ||
-            !str_starts_with(
-                $filePath,
-                $realDirectory . DIRECTORY_SEPARATOR
-            ) ||
-            !is_file($filePath) ||
-            !is_readable($filePath)
-        ) {
-            http_response_code(404);
-            exit('Document file not found.');
-        }
-
-        // Verify the actual file MIME type.
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mimeType = $finfo->file($filePath);
-
-        $allowedMimes = [
-            'application/pdf',
-            'image/jpeg',
-            'image/png',
-        ];
-
-        if (!in_array($mimeType, $allowedMimes, true)) {
-            http_response_code(415);
-            exit('Unsupported document type.');
-        }
-
-        $originalFilename = (string) (
-            $document['original_filename'] ?? 'document'
-        );
-
-        $originalFilename = basename(
-            str_replace('\\', '/', $originalFilename)
-        );
-
-        if ($originalFilename === '') {
-            $originalFilename = 'document';
-        }
-
-        // Provide a safe fallback filename for older browsers.
-        $fallbackFilename = preg_replace(
-            '/[^A-Za-z0-9._-]/',
-            '_',
-            $originalFilename
-        );
-
-        if (!$fallbackFilename) {
-            $fallbackFilename = 'document';
-        }
-
-        // Prevent accidental output from corrupting the file response.
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-
-        header('Content-Type: ' . $mimeType);
-        header('X-Content-Type-Options: nosniff');
-        header('Cache-Control: private, no-store, max-age=0');
-        header('Pragma: no-cache');
-
-        header(
-            'Content-Disposition: '
-            . ($download ? 'attachment' : 'inline')
-            . '; filename="' . $fallbackFilename . '"'
-            . "; filename*=UTF-8''" . rawurlencode($originalFilename)
-        );
-
-        header('Content-Length: ' . filesize($filePath));
-
-        readfile($filePath);
-        exit;
     }
 }

@@ -1,3 +1,4 @@
+
 <?php
 
 class ApplicantApplicationController extends \BaseController
@@ -14,16 +15,9 @@ class ApplicantApplicationController extends \BaseController
      */
     public function create(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
-        $userId = (int) ($_SESSION['user_id'] ?? 0);
-
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
+        $userId = (int) $_SESSION['user_id'];
 
         try {
             $profile = $this->applicant->findByUserId($userId);
@@ -33,17 +27,19 @@ class ApplicantApplicationController extends \BaseController
                 exit('Applicant profile not found.');
             }
 
-            $departmentId = (int) ($_GET['department_id'] ?? 0);
+            $departmentId = $this->readPositiveInt(
+                $_GET['department_id'] ?? null
+            );
+
             $departments = $this->applicant->getActiveDepartments();
 
             $programs = $departmentId > 0
                 ? $this->applicant->getProgramsByDepartment($departmentId)
                 : [];
 
-            if (empty($_SESSION['applicant_application_csrf'])) {
-                $_SESSION['applicant_application_csrf'] =
-                    bin2hex(random_bytes(32));
-            }
+            $csrfToken = $this->getOrCreateCsrfToken(
+                'applicant_application_csrf'
+            );
 
             $this->view('applicant/application_create', [
                 'title' => 'Start Application - AIS',
@@ -52,11 +48,13 @@ class ApplicantApplicationController extends \BaseController
                 'programs' => $programs,
                 'selectedDepartment' => $departmentId,
                 'selectedApplicantType' => 'first_year',
-                'csrfToken' => $_SESSION['applicant_application_csrf']
+                'csrfToken' => $csrfToken
             ]);
 
         } catch (Throwable $e) {
-            error_log('Applicant Application Create Error: ' . $e->getMessage());
+            error_log(
+                'Applicant Application Create Error: ' . $e->getMessage()
+            );
 
             http_response_code(500);
             exit('Unable to load the application form.');
@@ -68,39 +66,38 @@ class ApplicantApplicationController extends \BaseController
      */
     public function store(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
-        $userId = (int) ($_SESSION['user_id'] ?? 0);
+        $userId = (int) $_SESSION['user_id'];
 
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
-
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
             http_response_code(405);
             exit('Method not allowed.');
         }
 
-        $submittedToken = $_POST['csrf_token'] ?? '';
-        $sessionToken = $_SESSION['applicant_application_csrf'] ?? '';
+        $submittedToken = $_POST['csrf_token'] ?? null;
+        $sessionToken = $_SESSION['applicant_application_csrf'] ?? null;
 
-        if (
-            $sessionToken === '' ||
-            !is_string($submittedToken) ||
-            !hash_equals($sessionToken, $submittedToken)
-        ) {
+        if (!$this->isValidCsrfToken($submittedToken, $sessionToken)) {
             http_response_code(419);
             exit('Invalid or expired form token. Please refresh the page.');
         }
 
-        $departmentId = (int) ($_POST['department_id'] ?? 0);
-        $programId = (int) ($_POST['program_id'] ?? 0);
-        $applicantType = trim(
-            (string) ($_POST['applicant_type'] ?? '')
+        $departmentId = $this->readPositiveInt(
+            $_POST['department_id'] ?? null
         );
+
+        $programId = $this->readPositiveInt(
+            $_POST['program_id'] ?? null
+        );
+
+        $applicantType = $_POST['applicant_type'] ?? '';
+
+        if (!is_string($applicantType)) {
+            $applicantType = '';
+        } else {
+            $applicantType = trim($applicantType);
+        }
 
         try {
             $profile = $this->applicant->findByUserId($userId);
@@ -121,6 +118,7 @@ class ApplicantApplicationController extends \BaseController
                     $departmentId,
                     $applicantType
                 );
+
                 return;
             }
 
@@ -131,18 +129,25 @@ class ApplicantApplicationController extends \BaseController
                     $departmentId,
                     $applicantType
                 );
+
                 return;
             }
 
-            if (!$this->applicant->isValidProgram($departmentId, $programId)) {
+            if (!$this->applicant->isValidProgram(
+                $departmentId,
+                $programId
+            )) {
                 $this->showFormError(
                     $userId,
                     'The selected program does not belong to the selected department.',
                     $departmentId,
                     $applicantType
                 );
+
                 return;
             }
+
+            $nextToken = bin2hex(random_bytes(32));
 
             $applicationId = $this->applicant->createApplication(
                 (int) $profile['applicant_id'],
@@ -151,29 +156,34 @@ class ApplicantApplicationController extends \BaseController
                 $applicantType
             );
 
-            // Record successful application creation.
-            if ($applicationId > 0) {
-                $this->recordApplicantAudit(
-                    $userId,
-                    'CREATE',
-                    'Created draft application ID: ' . $applicationId
-                    . ', Department ID: ' . $departmentId
-                    . ', Program ID: ' . $programId
-                    . ', Applicant Type: ' . $applicantType
+            if ($applicationId <= 0) {
+                throw new RuntimeException(
+                    'Application creation failed.'
                 );
             }
 
-            $_SESSION['applicant_application_csrf'] =
-                bin2hex(random_bytes(32));
+            $this->recordApplicantAudit(
+                $userId,
+                'CREATE',
+                'Created draft application ID: ' . $applicationId
+                . ', Department ID: ' . $departmentId
+                . ', Program ID: ' . $programId
+                . ', Applicant Type: ' . $applicantType
+            );
+
+            $_SESSION['applicant_application_csrf'] = $nextToken;
 
             header(
                 'Location: /AIS/applicant-portal/application/show?id='
                 . $applicationId . '&created=1'
             );
+
             exit;
 
         } catch (Throwable $e) {
-            error_log('Applicant Application Store Error: ' . $e->getMessage());
+            error_log(
+                'Applicant Application Store Error: ' . $e->getMessage()
+            );
 
             $this->showFormError(
                 $userId,
@@ -189,17 +199,13 @@ class ApplicantApplicationController extends \BaseController
      */
     public function show(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
-        $userId = (int) ($_SESSION['user_id'] ?? 0);
-        $applicationId = (int) ($_GET['id'] ?? 0);
+        $userId = (int) $_SESSION['user_id'];
 
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
+        $applicationId = $this->readPositiveInt(
+            $_GET['id'] ?? null
+        );
 
         if ($applicationId <= 0) {
             http_response_code(400);
@@ -207,7 +213,9 @@ class ApplicantApplicationController extends \BaseController
         }
 
         try {
-            $application = $this->applicant->findApplication($applicationId);
+            $application = $this->applicant->findApplication(
+                $applicationId
+            );
 
             if (
                 !$application ||
@@ -217,10 +225,14 @@ class ApplicantApplicationController extends \BaseController
                 exit('Application not found.');
             }
 
-            if (empty($_SESSION['applicant_application_submit_csrf'])) {
-                $_SESSION['applicant_application_submit_csrf'] =
-                    bin2hex(random_bytes(32));
-            }
+            // Retrieve the application status timeline.
+            $history = $this->applicant->getApplicationHistory(
+                $applicationId
+            );
+
+            $csrfToken = $this->getOrCreateCsrfToken(
+                'applicant_application_submit_csrf'
+            );
 
             $success = $_SESSION['applicant_application_success'] ?? '';
             $error = $_SESSION['applicant_application_error'] ?? '';
@@ -233,13 +245,16 @@ class ApplicantApplicationController extends \BaseController
             $this->view('applicant/application_show', [
                 'title' => 'My Application - AIS',
                 'application' => $application,
-                'csrfToken' => $_SESSION['applicant_application_submit_csrf'],
+                'history' => $history,
+                'csrfToken' => $csrfToken,
                 'success' => $success,
                 'error' => $error
             ]);
 
         } catch (Throwable $e) {
-            error_log('Applicant Application Show Error: ' . $e->getMessage());
+            error_log(
+                'Applicant Application Show Error: ' . $e->getMessage()
+            );
 
             http_response_code(500);
             exit('Unable to display the application.');
@@ -251,32 +266,26 @@ class ApplicantApplicationController extends \BaseController
      */
     public function submit(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
-        $userId = (int) ($_SESSION['user_id'] ?? 0);
+        $userId = (int) $_SESSION['user_id'];
 
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
-
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
             http_response_code(405);
             exit('Method not allowed.');
         }
 
-        $applicationId = (int) ($_POST['application_id'] ?? 0);
-        $submittedToken = $_POST['csrf_token'] ?? '';
-        $sessionToken = $_SESSION['applicant_application_submit_csrf'] ?? '';
+        $applicationId = $this->readPositiveInt(
+            $_POST['application_id'] ?? null
+        );
 
-        if (
-            !is_string($submittedToken) ||
-            !is_string($sessionToken) ||
-            $sessionToken === '' ||
-            !hash_equals($sessionToken, $submittedToken)
-        ) {
+        $submittedToken = $_POST['csrf_token'] ?? null;
+
+        $sessionToken = $_SESSION[
+            'applicant_application_submit_csrf'
+        ] ?? null;
+
+        if (!$this->isValidCsrfToken($submittedToken, $sessionToken)) {
             http_response_code(419);
             exit('Invalid or expired form token. Please refresh the page.');
         }
@@ -292,38 +301,93 @@ class ApplicantApplicationController extends \BaseController
                 $userId
             );
 
-            // Record only successful submissions.
-            if ($submitted === true) {
-                $this->recordApplicantAudit(
-                    $userId,
-                    'SUBMIT',
-                    'Submitted application ID: ' . $applicationId
-                    . ', New Status: submitted'
+            if ($submitted !== true) {
+                throw new RuntimeException(
+                    'Application submission was unsuccessful.'
                 );
             }
+
+            $this->recordApplicantAudit(
+                $userId,
+                'SUBMIT',
+                'Submitted application ID: ' . $applicationId
+                . ', New Status: submitted'
+            );
+
+            $this->notifyApplicationReviewers($applicationId);
 
             $_SESSION['applicant_application_success'] =
                 'Your application has been submitted successfully. The Registrar can now review your requirements.';
 
-            // Rotate the token after successful submission.
             $_SESSION['applicant_application_submit_csrf'] =
                 bin2hex(random_bytes(32));
 
-        } catch (RuntimeException $e) {
-            $_SESSION['applicant_application_error'] = $e->getMessage();
-
         } catch (Throwable $e) {
-            error_log('Applicant Application Submit Error: ' . $e->getMessage());
+            error_log(
+                'Applicant Application Submit Error: ' . $e->getMessage()
+            );
 
             $_SESSION['applicant_application_error'] =
-                'Unable to submit your application. Please try again.';
+                'Unable to submit your application. Please check your requirements and try again.';
         }
 
         header(
             'Location: /AIS/applicant-portal/application/show?id='
             . $applicationId
         );
+
         exit;
+    }
+
+    /**
+     * Send a notification to active Super Administrators and Registrars.
+     */
+    private function notifyApplicationReviewers(
+        int $applicationId
+    ): void {
+        try {
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT user_id
+                FROM users
+                WHERE role_id IN (1, 2)
+                  AND account_status = 'active'
+            ");
+
+            $stmt->execute();
+
+            $reviewerIds = $stmt->fetchAll(\PDO::FETCH_COLUMN);
+
+            $notification = new \Notification();
+
+            $applicantUsername = (string) (
+                $_SESSION['username'] ?? 'Applicant'
+            );
+
+            foreach ($reviewerIds as $reviewerId) {
+                $reviewerId = (int) $reviewerId;
+
+                if ($reviewerId <= 0) {
+                    continue;
+                }
+
+                $notification->create(
+                    $reviewerId,
+                    'New Application Submitted',
+                    'A new application has been submitted and is ready for review. '
+                    . 'Applicant: ' . $applicantUsername
+                    . '. Application ID: ' . $applicationId,
+                    'application_submitted'
+                );
+            }
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Application Submission Notification Error: '
+                . $e->getMessage()
+            );
+        }
     }
 
     /**
@@ -335,36 +399,51 @@ class ApplicantApplicationController extends \BaseController
         int $departmentId,
         string $applicantType = 'first_year'
     ): void {
-        $profile = $this->applicant->findByUserId($userId);
-        $departments = $this->applicant->getActiveDepartments();
+        try {
+            $profile = $this->applicant->findByUserId($userId);
 
-        $programs = $departmentId > 0
-            ? $this->applicant->getProgramsByDepartment($departmentId)
-            : [];
+            if (!$profile) {
+                http_response_code(404);
+                exit('Applicant profile not found.');
+            }
 
-        if (!in_array(
-            $applicantType,
-            ['first_year', 'transferee'],
-            true
-        )) {
-            $applicantType = 'first_year';
+            $departments = $this->applicant->getActiveDepartments();
+
+            $programs = $departmentId > 0
+                ? $this->applicant->getProgramsByDepartment($departmentId)
+                : [];
+
+            if (!in_array(
+                $applicantType,
+                ['first_year', 'transferee'],
+                true
+            )) {
+                $applicantType = 'first_year';
+            }
+
+            $csrfToken = $this->getOrCreateCsrfToken(
+                'applicant_application_csrf'
+            );
+
+            $this->view('applicant/application_create', [
+                'title' => 'Start Application - AIS',
+                'profile' => $profile,
+                'departments' => $departments,
+                'programs' => $programs,
+                'selectedDepartment' => $departmentId,
+                'selectedApplicantType' => $applicantType,
+                'csrfToken' => $csrfToken,
+                'errors' => [$message]
+            ]);
+
+        } catch (Throwable $e) {
+            error_log(
+                'Applicant Application Form Error: ' . $e->getMessage()
+            );
+
+            http_response_code(500);
+            exit('Unable to display the application form.');
         }
-
-        if (empty($_SESSION['applicant_application_csrf'])) {
-            $_SESSION['applicant_application_csrf'] =
-                bin2hex(random_bytes(32));
-        }
-
-        $this->view('applicant/application_create', [
-            'title' => 'Start Application - AIS',
-            'profile' => $profile ?: [],
-            'departments' => $departments,
-            'programs' => $programs,
-            'selectedDepartment' => $departmentId,
-            'selectedApplicantType' => $applicantType,
-            'csrfToken' => $_SESSION['applicant_application_csrf'],
-            'errors' => [$message]
-        ]);
     }
 
     /**
@@ -372,19 +451,22 @@ class ApplicantApplicationController extends \BaseController
      */
     public function programs(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
         header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, private');
 
-        $departmentId = (int) ($_GET['department_id'] ?? 0);
+        $departmentId = $this->readPositiveInt(
+            $_GET['department_id'] ?? null
+        );
 
         if ($departmentId <= 0) {
             http_response_code(400);
+
             echo json_encode([
                 'error' => 'Invalid department.'
             ]);
+
             return;
         }
 
@@ -393,16 +475,99 @@ class ApplicantApplicationController extends \BaseController
                 $departmentId
             );
 
-            echo json_encode($programs);
+            echo json_encode(
+                $programs,
+                JSON_HEX_TAG
+                | JSON_HEX_AMP
+                | JSON_HEX_APOS
+                | JSON_HEX_QUOT
+                | JSON_THROW_ON_ERROR
+            );
 
         } catch (Throwable $e) {
-            error_log('Applicant Programs Error: ' . $e->getMessage());
+            error_log(
+                'Applicant Programs Error: ' . $e->getMessage()
+            );
 
             http_response_code(500);
+
             echo json_encode([
                 'error' => 'Unable to load programs.'
             ]);
         }
+    }
+
+    /**
+     * Validate a CSRF token.
+     */
+    private function isValidCsrfToken(
+        mixed $submittedToken,
+        mixed $sessionToken
+    ): bool {
+        if (
+            !is_string($submittedToken) ||
+            !is_string($sessionToken)
+        ) {
+            return false;
+        }
+
+        if (
+            !preg_match('/\A[a-f0-9]{64}\z/', $submittedToken) ||
+            !preg_match('/\A[a-f0-9]{64}\z/', $sessionToken)
+        ) {
+            return false;
+        }
+
+        return hash_equals($sessionToken, $submittedToken);
+    }
+
+    /**
+     * Create or retrieve a valid session CSRF token.
+     */
+    private function getOrCreateCsrfToken(string $sessionKey): string
+    {
+        $existingToken = $_SESSION[$sessionKey] ?? null;
+
+        if (
+            is_string($existingToken) &&
+            preg_match('/\A[a-f0-9]{64}\z/', $existingToken)
+        ) {
+            return $existingToken;
+        }
+
+        $token = bin2hex(random_bytes(32));
+
+        $_SESSION[$sessionKey] = $token;
+
+        return $token;
+    }
+
+    /**
+     * Convert a scalar positive integer input safely.
+     */
+    private function readPositiveInt(mixed $value): int
+    {
+        if (
+            !is_string($value) &&
+            !is_int($value)
+        ) {
+            return 0;
+        }
+
+        if (
+            is_string($value) &&
+            !preg_match('/\A[0-9]+\z/', $value)
+        ) {
+            return 0;
+        }
+
+        $validated = filter_var(
+            $value,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        return $validated === false ? 0 : (int) $validated;
     }
 
     /**

@@ -1,8 +1,17 @@
-﻿@'
+﻿
 # Environment and secrets
 .env
 .env.*
 !.env.example
+
+# Node.js dependencies and build files
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# PHP dependencies
+/vendor/
 
 # Database files and backups
 *.sql
@@ -12,9 +21,6 @@
 *.sqlite3
 *.bak
 *.dump
-
-# PHP dependencies
-/vendor/
 
 # Logs and temporary files
 *.log
@@ -35,8 +41,6 @@ desktop.ini
 # Local configuration
 config.local.php
 database.local.php
-
-# Private application configuration
 /config/config.php
 /config.php.bak
 
@@ -53,4 +57,8 @@ database.local.php
 # Private applicant documents
 /storage/applicant_documents/*
 !/storage/applicant_documents/.gitkeep
-'@ | Set-Content -Path .gitignore
+
+# Local backup copies
+ApplicantDocumentReview.original.php
+/backup_csrf_enrollment_20261205/
+/backup_enrollment_dashboard_20261205/

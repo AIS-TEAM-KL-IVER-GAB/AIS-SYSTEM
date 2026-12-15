@@ -1,3 +1,4 @@
+
 <?php
 
 class AssessmentController extends \BaseController
@@ -45,12 +46,19 @@ class AssessmentController extends \BaseController
             return;
         }
 
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
+            return;
+        }
+
         $data = $this->getFormData();
 
         $error = $this->validate($data);
 
         if ($error !== null) {
-            echo htmlspecialchars($error);
+            echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8');
             return;
         }
 
@@ -106,6 +114,13 @@ class AssessmentController extends \BaseController
             return;
         }
 
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
+            return;
+        }
+
         $id = (int) ($_GET['id'] ?? 0);
 
         $existingAssessment = $this->assessment->find($id);
@@ -121,7 +136,7 @@ class AssessmentController extends \BaseController
         $error = $this->validate($data);
 
         if ($error !== null) {
-            echo htmlspecialchars($error);
+            echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8');
             return;
         }
 
@@ -151,6 +166,13 @@ class AssessmentController extends \BaseController
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             http_response_code(405);
+            return;
+        }
+
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
             return;
         }
 

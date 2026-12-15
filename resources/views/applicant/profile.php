@@ -1,4 +1,3 @@
-
 <?php
 
 $profile = $profile ?? [];
@@ -42,16 +41,12 @@ $province = $profile['province'] ?? '';
 $city = $profile['city'] ?? '';
 $barangay = $profile['barangay'] ?? '';
 
-/*
- * Combine the previous House/Lot No. and Street values
- * into one address field for display.
- */
-$houseStreetParts = array_filter([
-    trim((string) ($profile['house_lot_no'] ?? '')),
-    trim((string) ($profile['street'] ?? ''))
-]);
-
-$houseStreet = implode(' ', $houseStreetParts);
+// Single House No. / Lot No. / Street value.
+// Falls back to the old two separate columns so existing records still show.
+// Single House No. / Lot No. / Street value.
+$streetAddress = $profile['house_lot_no']
+    ?? $profile['street_address']
+    ?? trim($profile['street'] ?? '');
 
 ?>
 
@@ -510,19 +505,19 @@ $houseStreet = implode(' ', $houseStreetParts);
                     </select>
                 </div>
 
-                <!-- COMBINED HOUSE / LOT / STREET FIELD -->
+                <!-- HOUSE NO. / LOT NO. / STREET (single field) -->
                 <div class="applicant-profile-field full-width">
-                    <label for="house_lot_no">
+                    <label for="street_address">
                         House No. / Lot No. / Street
                     </label>
 
                     <input
                         type="text"
-                        name="house_lot_no"
-                        id="house_lot_no"
-                        maxlength="100"
-                        value="<?= $escape($houseStreet) ?>"
-                        placeholder="Enter house number, lot number, and street"
+                        name="street_address"
+                        id="street_address"
+                        maxlength="250"
+                        value="<?= $escape($streetAddress) ?>"
+                        placeholder="e.g. Lot 5 Block 2, Rizal Street"
                     >
                 </div>
 
@@ -571,7 +566,7 @@ $houseStreet = implode(' ', $houseStreetParts);
 </div>
 
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+function initializeApplicantProfile() {
 
     const PSGC_API = 'https://psgc.cloud/api/v2';
     const REGION_CODE = '0300000000';
@@ -582,9 +577,20 @@ document.addEventListener('DOMContentLoaded', function () {
     const citySelect = document.getElementById('city');
     const barangaySelect = document.getElementById('barangay');
 
-    const savedProvince = <?= json_encode((string) $province) ?>;
-    const savedCity = <?= json_encode((string) $city) ?>;
-    const savedBarangay = <?= json_encode((string) $barangay) ?>;
+    const savedProvince = <?= json_encode(
+        (string) $province,
+        JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    ) ?>;
+
+    const savedCity = <?= json_encode(
+        (string) $city,
+        JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    ) ?>;
+
+    const savedBarangay = <?= json_encode(
+        (string) $barangay,
+        JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    ) ?>;
 
     const validationBox = document.getElementById(
         'applicantClientValidation'
@@ -942,6 +948,15 @@ document.addEventListener('DOMContentLoaded', function () {
         });
 
     loadProvinces();
+}
 
-});
+if (document.readyState === 'loading') {
+    document.addEventListener(
+        'DOMContentLoaded',
+        initializeApplicantProfile,
+        { once: true }
+    );
+} else {
+    initializeApplicantProfile();
+}
 </script>

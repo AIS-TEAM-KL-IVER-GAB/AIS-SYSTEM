@@ -1,3 +1,4 @@
+
 <?php
 
 class SectionController extends \BaseController
@@ -43,13 +44,20 @@ class SectionController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
-            'program_id' => (int) $_POST['program_id'],
-            'school_year_id' => (int) $_POST['school_year_id'],
-            'semester_id' => (int) $_POST['semester_id'],
-            'section_code' => trim($_POST['section_code']),
-            'year_level' => (int) $_POST['year_level'],
-            'capacity' => (int) $_POST['capacity']
+            'program_id' => (int) ($_POST['program_id'] ?? 0),
+            'school_year_id' => (int) ($_POST['school_year_id'] ?? 0),
+            'semester_id' => (int) ($_POST['semester_id'] ?? 0),
+            'section_code' => trim($_POST['section_code'] ?? ''),
+            'year_level' => (int) ($_POST['year_level'] ?? 0),
+            'capacity' => (int) ($_POST['capacity'] ?? 0)
         ];
 
         if ($this->section->create($data)) {
@@ -100,15 +108,22 @@ class SectionController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $id = (int) ($_POST['section_id'] ?? 0);
 
         $data = [
-            'program_id' => (int) $_POST['program_id'],
-            'school_year_id' => (int) $_POST['school_year_id'],
-            'semester_id' => (int) $_POST['semester_id'],
-            'section_code' => trim($_POST['section_code']),
-            'year_level' => (int) $_POST['year_level'],
-            'capacity' => (int) $_POST['capacity']
+            'program_id' => (int) ($_POST['program_id'] ?? 0),
+            'school_year_id' => (int) ($_POST['school_year_id'] ?? 0),
+            'semester_id' => (int) ($_POST['semester_id'] ?? 0),
+            'section_code' => trim($_POST['section_code'] ?? ''),
+            'year_level' => (int) ($_POST['year_level'] ?? 0),
+            'capacity' => (int) ($_POST['capacity'] ?? 0)
         ];
 
         if ($this->section->update($id, $data)) {
@@ -132,6 +147,13 @@ class SectionController extends \BaseController
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             header('Location: /AIS/sections');
             exit;
+        }
+
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
         }
 
         $id = (int) ($_POST['section_id'] ?? 0);

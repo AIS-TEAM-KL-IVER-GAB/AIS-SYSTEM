@@ -40,8 +40,27 @@ class Router
      */
     public function dispatch(string $uri, string $method): void
     {
+        // Validate request method.
+        $method = strtoupper($method);
+
+        if (!preg_match('/\A[A-Z]+\z/', $method)) {
+            http_response_code(400);
+            exit('Bad Request.');
+        }
+
         // Extract URL path and ignore query parameters.
-        $uri = parse_url($uri, PHP_URL_PATH) ?: '/';
+        $parsedPath = parse_url($uri, PHP_URL_PATH);
+
+        if (
+            !is_string($parsedPath) ||
+            strlen($parsedPath) > 8192 ||
+            preg_match('/[\x00-\x1F\x7F]/', $parsedPath)
+        ) {
+            http_response_code(400);
+            exit('Bad Request.');
+        }
+
+        $uri = $parsedPath !== '' ? $parsedPath : '/';
 
         // Remove project folder and public directory prefixes.
         $prefixes = [
@@ -68,56 +87,52 @@ class Router
             $uri = '/';
         }
 
-        // Normalize request method and URI.
+        // Normalize request URI.
         $uri = $this->normalizeUri($uri);
-        $method = strtoupper($method);
 
-        // Check if route exists.
+        // Check if the requested route exists.
         if (isset($this->routes[$method][$uri])) {
             call_user_func($this->routes[$method][$uri]);
             return;
         }
 
-        // Return 404 if route does not exist.
-        http_response_code(404);
-
-        echo '<!DOCTYPE html>';
-        echo '<html lang="en">';
-        echo '<head>';
-        echo '<meta charset="UTF-8">';
-        echo '<meta name="viewport" content="width=device-width, initial-scale=1.0">';
-        echo '<title>404 - Route Not Found</title>';
-        echo '</head>';
-        echo '<body>';
-
-        echo '<h2>Route Not Found</h2>';
-
-        echo '<p>Requested Method: '
-            . htmlspecialchars($method, ENT_QUOTES, 'UTF-8')
-            . '</p>';
-
-        echo '<p>Requested URI: '
-            . htmlspecialchars($uri, ENT_QUOTES, 'UTF-8')
-            . '</p>';
-
-        echo '<h3>Registered Routes:</h3>';
-        echo '<ul>';
+        // Determine whether the URI exists under another method.
+        $allowedMethods = [];
 
         foreach ($this->routes as $routeMethod => $routes) {
-            foreach ($routes as $routeUri => $callback) {
-                echo '<li>'
-                    . htmlspecialchars(
-                        $routeMethod . ' ' . $routeUri,
-                        ENT_QUOTES,
-                        'UTF-8'
-                    )
-                    . '</li>';
+            if (isset($routes[$uri])) {
+                $allowedMethods[] = $routeMethod;
             }
         }
 
-        echo '</ul>';
-        echo '</body>';
-        echo '</html>';
+        // Return 405 when the URI exists but the method is not allowed.
+        if (!empty($allowedMethods)) {
+            http_response_code(405);
+
+            header(
+                'Allow: ' . implode(', ', $allowedMethods)
+            );
+
+            exit('405 - Method Not Allowed.');
+        }
+
+        // Return a generic 404 without exposing registered routes.
+        http_response_code(404);
+
+        exit(
+            '<!DOCTYPE html>' .
+            '<html lang="en">' .
+            '<head>' .
+            '<meta charset="UTF-8">' .
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">' .
+            '<title>404 - Page Not Found</title>' .
+            '</head>' .
+            '<body>' .
+            '<h2>404 - Page Not Found</h2>' .
+            '<p>The requested page could not be found.</p>' .
+            '</body>' .
+            '</html>'
+        );
     }
 
     /**

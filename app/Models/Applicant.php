@@ -26,6 +26,36 @@ class Applicant
         $this->db = \Database::connect();
     }
 
+    /**
+     * Record an application status change.
+     * This method must run inside an active transaction.
+     */
+    private function recordApplicationHistory(
+        int $applicationId,
+        ?string $previousStatus,
+        string $newStatus,
+        ?int $changedBy,
+        ?string $remarks = null
+    ): void {
+        $stmt = $this->db->prepare("
+            INSERT INTO applicant_application_history (
+                application_id,
+                previous_status,
+                new_status,
+                changed_by,
+                remarks
+            ) VALUES (?, ?, ?, ?, ?)
+        ");
+
+        $stmt->execute([
+            $applicationId,
+            $previousStatus,
+            $newStatus,
+            $changedBy,
+            $remarks
+        ]);
+    }
+
     public function getRequiredDocuments(
         string $applicantType = 'first_year'
     ): array {
@@ -146,7 +176,7 @@ class Applicant
                 city = :city,
                 barangay = :barangay,
                 house_lot_no = :house_lot_no,
-                street = :street,
+                street = NULL,
                 zip_code = :zip_code
             WHERE user_id = :user_id
             LIMIT 1
@@ -167,20 +197,36 @@ class Applicant
             ':province' => trim($data['province'] ?? '') ?: null,
             ':city' => trim($data['city'] ?? '') ?: null,
             ':barangay' => trim($data['barangay'] ?? '') ?: null,
-            ':house_lot_no' => trim($data['house_lot_no'] ?? '') ?: null,
-            ':street' => trim($data['street'] ?? '') ?: null,
+            ':house_lot_no' => trim($data['street_address'] ?? '') ?: null,
             ':zip_code' => trim($data['zip_code'] ?? '') ?: null,
             ':user_id' => $userId
         ]);
     }
 
+    /**
+     * Create a new draft application.
+     */
     public function createApplication(
         int $applicantId,
         int $departmentId,
         int $programId,
         string $applicantType = 'first_year'
     ): int {
-        if (!in_array($applicantType, ['first_year', 'transferee'], true)) {
+        if (
+            $applicantId <= 0 ||
+            $departmentId <= 0 ||
+            $programId <= 0
+        ) {
+            throw new InvalidArgumentException(
+                'Invalid applicant or program information.'
+            );
+        }
+
+        if (!in_array(
+            $applicantType,
+            ['first_year', 'transferee'],
+            true
+        )) {
             throw new InvalidArgumentException('Invalid applicant type.');
         }
 
@@ -190,29 +236,58 @@ class Applicant
             );
         }
 
-        $applicationNumber = 'APP-' . date('Ymd')
-            . '-' . strtoupper(bin2hex(random_bytes(4)));
+        try {
+            $this->db->beginTransaction();
 
-        $stmt = $this->db->prepare("
-            INSERT INTO applicant_applications (
-                applicant_id,
-                department_id,
-                program_id,
-                applicant_type,
-                application_number,
-                application_status
-            ) VALUES (?, ?, ?, ?, ?, 'draft')
-        ");
+            $applicationNumber = 'APP-' . date('Ymd')
+                . '-' . strtoupper(bin2hex(random_bytes(4)));
 
-        $stmt->execute([
-            $applicantId,
-            $departmentId,
-            $programId,
-            $applicantType,
-            $applicationNumber
-        ]);
+            $stmt = $this->db->prepare("
+                INSERT INTO applicant_applications (
+                    applicant_id,
+                    department_id,
+                    program_id,
+                    applicant_type,
+                    application_number,
+                    application_status
+                ) VALUES (?, ?, ?, ?, ?, 'draft')
+            ");
 
-        return (int) $this->db->lastInsertId();
+            $stmt->execute([
+                $applicantId,
+                $departmentId,
+                $programId,
+                $applicantType,
+                $applicationNumber
+            ]);
+
+            $applicationId = (int) $this->db->lastInsertId();
+
+            if ($applicationId <= 0) {
+                throw new RuntimeException(
+                    'Application creation failed.'
+                );
+            }
+
+            $this->recordApplicationHistory(
+                $applicationId,
+                null,
+                'draft',
+                null,
+                'Application created by applicant.'
+            );
+
+            $this->db->commit();
+
+            return $applicationId;
+
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+
+            throw $e;
+        }
     }
 
     /**
@@ -232,7 +307,6 @@ class Applicant
         try {
             $this->db->beginTransaction();
 
-            // Lock the application and verify ownership.
             $stmt = $this->db->prepare("
                 SELECT
                     aa.application_id,
@@ -266,7 +340,6 @@ class Applicant
             $applicantType = $application['applicant_type'] ?? 'first_year';
             $requiredDocuments = $this->getRequiredDocuments($applicantType);
 
-            // Fetch only the latest version of each uploaded document type.
             $documentStmt = $this->db->prepare("
                 SELECT
                     d.document_type,
@@ -318,7 +391,6 @@ class Applicant
                 );
             }
 
-            // Change status only after every required document is validated.
             $updateStmt = $this->db->prepare("
                 UPDATE applicant_applications
                 SET
@@ -336,6 +408,14 @@ class Applicant
                 );
             }
 
+            $this->recordApplicationHistory(
+                $applicationId,
+                (string) $status,
+                'submitted',
+                $userId,
+                'Application submitted by applicant.'
+            );
+
             $this->db->commit();
 
             return true;
@@ -349,6 +429,55 @@ class Applicant
         }
     }
 
+    /**
+     * Move a submitted application to under_review when the Registrar opens it.
+     */
+    public function startReview(int $applicationId, int $reviewerUserId): bool
+    {
+        if ($applicationId <= 0 || $reviewerUserId <= 0) {
+            throw new RuntimeException('Invalid application information.');
+        }
+
+        try {
+            $this->db->beginTransaction();
+
+            $stmt = $this->db->prepare("
+                UPDATE applicant_applications
+                SET application_status = 'under_review'
+                WHERE application_id = ?
+                  AND application_status = 'submitted'
+            ");
+
+            $stmt->execute([$applicationId]);
+
+            $changed = $stmt->rowCount() === 1;
+
+            if ($changed) {
+                $this->recordApplicationHistory(
+                    $applicationId,
+                    'submitted',
+                    'under_review',
+                    $reviewerUserId,
+                    'Application opened for review by the Registrar.'
+                );
+            }
+
+            $this->db->commit();
+
+            return $changed;
+
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Get one application.
+     */
     public function findApplication(int $applicationId): array|false
     {
         $stmt = $this->db->prepare("
@@ -375,6 +504,36 @@ class Applicant
         $stmt->execute([$applicationId]);
 
         return $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get application status timeline.
+     */
+    public function getApplicationHistory(int $applicationId): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT
+                h.history_id,
+                h.application_id,
+                h.previous_status,
+                h.new_status,
+                h.changed_by,
+                h.remarks,
+                h.changed_at,
+                u.username AS changed_by_username,
+                u.email AS changed_by_email
+            FROM applicant_application_history h
+            LEFT JOIN users u
+                ON u.user_id = h.changed_by
+            WHERE h.application_id = ?
+            ORDER BY
+                h.changed_at ASC,
+                h.history_id ASC
+        ");
+
+        $stmt->execute([$applicationId]);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function getMyApplications(int $userId): array

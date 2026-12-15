@@ -1,3 +1,4 @@
+
 <?php
 
 class UserController extends \BaseController
@@ -217,6 +218,7 @@ class UserController extends \BaseController
             }
 
             // Insert user account
+            // session_version automatically defaults to 1.
             $stmt = $db->prepare("
                 INSERT INTO users (
                     role_id,
@@ -405,11 +407,15 @@ class UserController extends \BaseController
         try {
             $db = \Database::connect();
 
-            // Get existing user and lock linked Faculty record
             $db->beginTransaction();
 
+            // Get existing user and lock the record
             $checkUser = $db->prepare("
-                SELECT user_id, username, role_id, account_status
+                SELECT
+                    user_id,
+                    username,
+                    role_id,
+                    account_status
                 FROM users
                 WHERE user_id = :user_id
                 LIMIT 1
@@ -468,6 +474,42 @@ class UserController extends \BaseController
                 throw new RuntimeException('Selected role does not exist.');
             }
 
+            // Protect the last active Super Administrator
+            $isRemovingActiveAdmin =
+                (int) $existingUser['role_id'] === 1 &&
+                $existingUser['account_status'] === 'active' &&
+                (
+                    $roleId !== 1 ||
+                    $accountStatus !== 'active'
+                );
+
+            if ($isRemovingActiveAdmin) {
+                // Serialize changes affecting the Super Administrator role.
+                $adminRoleLock = $db->prepare("
+                    SELECT role_id
+                    FROM roles
+                    WHERE role_id = 1
+                    FOR UPDATE
+                ");
+
+                $adminRoleLock->execute();
+
+                $adminCount = $db->prepare("
+                    SELECT COUNT(*)
+                    FROM users
+                    WHERE role_id = 1
+                    AND account_status = 'active'
+                ");
+
+                $adminCount->execute();
+
+                if ((int) $adminCount->fetchColumn() <= 1) {
+                    throw new RuntimeException(
+                        'Cannot remove or deactivate the last active Super Administrator.'
+                    );
+                }
+            }
+
             // Check duplicate username
             $checkUsername = $db->prepare("
                 SELECT user_id
@@ -508,6 +550,17 @@ class UserController extends \BaseController
                 }
             }
 
+            // Determine whether existing sessions must be invalidated.
+            $securityChange =
+                $password !== '' ||
+                $roleId !== (int) $existingUser['role_id'] ||
+                $accountStatus !== $existingUser['account_status'];
+
+            // Increment session_version only for security-related changes.
+            $sessionVersionSql = $securityChange
+                ? ', session_version = session_version + 1'
+                : '';
+
             // Update password only when provided
             if ($password !== '') {
                 $hashedPassword = password_hash(
@@ -527,6 +580,7 @@ class UserController extends \BaseController
                         password = :password,
                         role_id = :role_id,
                         account_status = :account_status
+                        {$sessionVersionSql}
                     WHERE user_id = :user_id
                 ";
 
@@ -549,6 +603,7 @@ class UserController extends \BaseController
                         email = :email,
                         role_id = :role_id,
                         account_status = :account_status
+                        {$sessionVersionSql}
                     WHERE user_id = :user_id
                 ";
 
@@ -639,19 +694,26 @@ class UserController extends \BaseController
         try {
             $db = \Database::connect();
 
+            $db->beginTransaction();
+
+            // Lock target user
             $stmt = $db->prepare("
-                SELECT user_id, username, role_id, account_status
+                SELECT
+                    user_id,
+                    username,
+                    role_id,
+                    account_status
                 FROM users
                 WHERE user_id = :user_id
                 LIMIT 1
+                FOR UPDATE
             ");
 
             $stmt->execute(['user_id' => $userId]);
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$user) {
-                http_response_code(404);
-                exit('User not found.');
+                throw new RuntimeException('User not found.');
             }
 
             // Protect the last active Super Administrator
@@ -659,26 +721,44 @@ class UserController extends \BaseController
                 (int) $user['role_id'] === 1 &&
                 $user['account_status'] === 'active'
             ) {
-                $adminCheck = $db->query("
+                // Serialize changes affecting the Super Administrator role.
+                $adminRoleLock = $db->prepare("
+                    SELECT role_id
+                    FROM roles
+                    WHERE role_id = 1
+                    FOR UPDATE
+                ");
+
+                $adminRoleLock->execute();
+
+                $adminCount = $db->prepare("
                     SELECT COUNT(*)
                     FROM users
                     WHERE role_id = 1
                     AND account_status = 'active'
                 ");
 
-                if ((int) $adminCheck->fetchColumn() <= 1) {
-                    http_response_code(409);
-                    exit('Cannot deactivate the last active Super Administrator.');
+                $adminCount->execute();
+
+                if ((int) $adminCount->fetchColumn() <= 1) {
+                    throw new RuntimeException(
+                        'Cannot deactivate the last active Super Administrator.'
+                    );
                 }
             }
 
+            // Deactivate account and invalidate existing sessions.
             $update = $db->prepare("
                 UPDATE users
-                SET account_status = 'inactive'
+                SET
+                    account_status = 'inactive',
+                    session_version = session_version + 1
                 WHERE user_id = :user_id
             ");
 
             $update->execute(['user_id' => $userId]);
+
+            $db->commit();
 
             if ($update->rowCount() > 0) {
                 $this->recordUserAudit(
@@ -690,8 +770,21 @@ class UserController extends \BaseController
             header('Location: /AIS/users');
             exit;
 
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
+            if (isset($db) && $db->inTransaction()) {
+                $db->rollBack();
+            }
+
             error_log($e->getMessage());
+
+            if ($e instanceof RuntimeException) {
+                http_response_code(
+                    $e->getMessage() === 'User not found.' ? 404 : 409
+                );
+
+                exit($e->getMessage());
+            }
+
             http_response_code(500);
             exit('Unable to deactivate user. Please try again.');
         }

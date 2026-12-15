@@ -1,3 +1,4 @@
+
 <?php
 
 class Database
@@ -7,6 +8,7 @@ class Database
     public static function connect(): PDO
     {
         if (self::$connection === null) {
+
             require_once BASE_PATH . '/config/config.php';
 
             $dsn = "mysql:host=" . DB_HOST .
@@ -21,12 +23,21 @@ class Database
                     [
                         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                        PDO::ATTR_EMULATE_PREPARES => false
+                        PDO::ATTR_EMULATE_PREPARES => false,
+                        PDO::ATTR_STRINGIFY_FETCHES => false,
+                        PDO::ATTR_TIMEOUT => 5
                     ]
                 );
+
             } catch (PDOException $e) {
+
+                error_log(
+                    'Database connection error: ' .
+                    $e->getMessage()
+                );
+
                 throw new RuntimeException(
-                    "Database connection failed.",
+                    'Database connection failed.',
                     0,
                     $e
                 );

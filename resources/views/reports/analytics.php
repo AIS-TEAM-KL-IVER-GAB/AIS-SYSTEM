@@ -1,512 +1,745 @@
 <?php
+/**
+ * @var int|null $totalEnrollments
+ * @var int|null $approvedEnrollments
+ * @var int|null $pendingEnrollments
+ * @var int|null $rejectedEnrollments
+ * @var int|null $cancelledEnrollments
+ * @var array<int, array<string, mixed>>|null $programAnalytics
+ * @var array<int, array<string, mixed>>|null $yearLevelAnalytics
+ * @var array<int, array<string, mixed>>|null $schoolYearAnalytics
+ * @var array<int, array<string, mixed>>|null $semesterAnalytics
+ */
 
-$totalEnrollments = $totalEnrollments ?? 0;
-$approvedEnrollments = $approvedEnrollments ?? 0;
-$pendingEnrollments = $pendingEnrollments ?? 0;
-$rejectedEnrollments = $rejectedEnrollments ?? 0;
-$cancelledEnrollments = $cancelledEnrollments ?? 0;
+$totalEnrollments = isset($totalEnrollments) ? (int) $totalEnrollments : 0;
+$approvedEnrollments = isset($approvedEnrollments) ? (int) $approvedEnrollments : 0;
+$pendingEnrollments = isset($pendingEnrollments) ? (int) $pendingEnrollments : 0;
+$rejectedEnrollments = isset($rejectedEnrollments) ? (int) $rejectedEnrollments : 0;
+$cancelledEnrollments = isset($cancelledEnrollments) ? (int) $cancelledEnrollments : 0;
 
-$programAnalytics = $programAnalytics ?? [];
-$yearLevelAnalytics = $yearLevelAnalytics ?? [];
-$schoolYearAnalytics = $schoolYearAnalytics ?? [];
-$semesterAnalytics = $semesterAnalytics ?? [];
+$programAnalytics = isset($programAnalytics) && is_array($programAnalytics) ? $programAnalytics : [];
+$yearLevelAnalytics = isset($yearLevelAnalytics) && is_array($yearLevelAnalytics) ? $yearLevelAnalytics : [];
+$schoolYearAnalytics = isset($schoolYearAnalytics) && is_array($schoolYearAnalytics) ? $schoolYearAnalytics : [];
+$semesterAnalytics = isset($semesterAnalytics) && is_array($semesterAnalytics) ? $semesterAnalytics : [];
 
-$statusData = [
-    'Approved' => $approvedEnrollments,
-    'Pending' => $pendingEnrollments,
-    'Rejected' => $rejectedEnrollments,
-    'Cancelled' => $cancelledEnrollments
-];
+function analyticsEscape($value): string
+{
+    return htmlspecialchars(
+        (string) ($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
 
 function analyticsBarWidth(float $value, float $max): float
 {
     if ($max <= 0) {
-        return 0;
+        return 0.0;
     }
 
-    return min(100, ($value / $max) * 100);
+    return max(0.0, min(100.0, ($value / $max) * 100));
+}
+
+$statusData = [
+    'Approved' => [
+        'count' => $approvedEnrollments,
+        'color' => '#16a34a',
+        'badgeBg' => '#dcfce7',
+        'badgeText' => '#15803d',
+    ],
+    'Pending' => [
+        'count' => $pendingEnrollments,
+        'color' => '#d97706',
+        'badgeBg' => '#fef3c7',
+        'badgeText' => '#b45309',
+    ],
+    'Rejected' => [
+        'count' => $rejectedEnrollments,
+        'color' => '#dc2626',
+        'badgeBg' => '#fee2e2',
+        'badgeText' => '#b91c1c',
+    ],
+    'Cancelled' => [
+        'count' => $cancelledEnrollments,
+        'color' => '#64748b',
+        'badgeBg' => '#f1f5f9',
+        'badgeText' => '#475569',
+    ],
+];
+
+$approvalRate = $totalEnrollments > 0
+    ? round(($approvedEnrollments / $totalEnrollments) * 100, 1)
+    : null;
+
+// Pre-compute max values for proportional bars
+$maxProgram = 0;
+foreach ($programAnalytics as $item) {
+    $maxProgram = max($maxProgram, (int) ($item['total_enrollments'] ?? 0));
+}
+
+$maxYear = 0;
+foreach ($yearLevelAnalytics as $item) {
+    $maxYear = max($maxYear, (int) ($item['total_enrollments'] ?? 0));
+}
+
+$maxSchoolYear = 0;
+foreach ($schoolYearAnalytics as $item) {
+    $maxSchoolYear = max($maxSchoolYear, (int) ($item['total_enrollments'] ?? 0));
+}
+
+$maxSemester = 0;
+foreach ($semesterAnalytics as $item) {
+    $maxSemester = max($maxSemester, (int) ($item['total_enrollments'] ?? 0));
 }
 
 ?>
 
-<div class="container">
-
-    <h2>Academic / Enrollment Analytics</h2>
-
-    <p>Enrollment statistics, distribution and academic trends</p>
-
-    <!-- SUMMARY CARDS -->
-
-    <div style="
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
-        gap:15px;
-        margin-bottom:30px;
-    ">
-
-        <div style="border:1px solid #ddd;padding:20px;border-radius:10px;">
-            <h4>Total Enrollments</h4>
-            <h2><?= number_format($totalEnrollments) ?></h2>
-        </div>
-
-        <div style="border:1px solid #ddd;padding:20px;border-radius:10px;">
-            <h4>Approved</h4>
-            <h2><?= number_format($approvedEnrollments) ?></h2>
-        </div>
-
-        <div style="border:1px solid #ddd;padding:20px;border-radius:10px;">
-            <h4>Pending</h4>
-            <h2><?= number_format($pendingEnrollments) ?></h2>
-        </div>
-
-        <div style="border:1px solid #ddd;padding:20px;border-radius:10px;">
-            <h4>Rejected</h4>
-            <h2><?= number_format($rejectedEnrollments) ?></h2>
-        </div>
-
-        <div style="border:1px solid #ddd;padding:20px;border-radius:10px;">
-            <h4>Cancelled</h4>
-            <h2><?= number_format($cancelledEnrollments) ?></h2>
-        </div>
-
-    </div>
-
-
-<!-- ENROLLMENT STATUS -->
-
-<div class="analytics-status-card">
-
-    <h3>Enrollment Status Distribution</h3>
-
-    <?php foreach ($statusData as $status => $count): ?>
-
-        <?php
-        $percentage = $totalEnrollments > 0
-            ? ($count / $totalEnrollments) * 100
-            : 0;
-
-        $percentage = max(0, min(100, $percentage));
-        ?>
-
-        <div class="analytics-status-item">
-
-            <div class="analytics-status-header">
-
-                <strong>
-                    <?= htmlspecialchars($status, ENT_QUOTES, 'UTF-8') ?>
-                </strong>
-
-                <span>
-                    <?= number_format($count) ?>
-                    (<?= number_format($percentage, 1) ?>%)
-                </span>
-
-            </div>
-
-            <div class="analytics-progress-track">
-
-                <progress
-                    class="analytics-progress"
-                    value="<?= htmlspecialchars((string) $percentage, ENT_QUOTES, 'UTF-8') ?>"
-                    max="100">
-                    <?= number_format($percentage, 1) ?>%
-                </progress>
-
-            </div>
-
-        </div>
-
-    <?php endforeach; ?>
-
-</div>
-
-
-
-<!-- ENROLLMENT STATUS -->
-
-<div class="analytics-status-card">
-
-    <h3>Enrollment Status Distribution</h3>
-
-    <?php foreach ($statusData as $status => $count): ?>
-
-        <?php
-        $percentage = $totalEnrollments > 0
-            ? ($count / $totalEnrollments) * 100
-            : 0;
-
-        $percentage = max(0, min(100, $percentage));
-        ?>
-
-        <div class="analytics-status-item">
-
-            <div class="analytics-status-header">
-
-                <strong>
-                    <?= htmlspecialchars($status, ENT_QUOTES, 'UTF-8') ?>
-                </strong>
-
-                <span>
-                    <?= number_format($count) ?>
-                    (<?= number_format($percentage, 1) ?>%)
-                </span>
-
-            </div>
-
-            <div class="analytics-progress-track">
-
-                <progress
-                    class="analytics-progress"
-                    value="<?= htmlspecialchars((string) $percentage, ENT_QUOTES, 'UTF-8') ?>"
-                    max="100">
-                    <?= number_format($percentage, 1) ?>%
-                </progress>
-
-            </div>
-
-        </div>
-
-    <?php endforeach; ?>
-
-</div>
-
-
-
-<!-- YEAR LEVEL ANALYTICS -->
-
-<div class="analytics-status-card">
-
-    <h3>Enrollment per Year Level</h3>
-
-    <?php
-    $maxYear = 0;
-
-    foreach ($yearLevelAnalytics as $item) {
-        $maxYear = max(
-            $maxYear,
-            (int) $item['total_enrollments']
-        );
-    }
-    ?>
-
-    <?php if (empty($yearLevelAnalytics)): ?>
-
-        <p>No year-level data available.</p>
-
-    <?php else: ?>
-
-        <?php foreach ($yearLevelAnalytics as $item): ?>
-
-            <?php
-            $count = (int) $item['total_enrollments'];
-
-            $width = $maxYear > 0
-                ? ($count / $maxYear) * 100
-                : 0;
-
-            $width = max(0, min(100, $width));
-            ?>
-
-            <div class="analytics-status-item">
-
-                <div class="analytics-status-header">
-
-                    <strong>
-                        Year <?= htmlspecialchars(
-                            (string) $item['year_level'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>
-                    </strong>
-
-                    <span>
-                        <?= number_format($count) ?>
-                    </span>
-
-                </div>
-
-                <div class="analytics-progress-track">
-
-                    <progress
-                        class="analytics-progress"
-                        value="<?= htmlspecialchars(
-                            (string) $width,
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>"
-                        max="100">
-                        <?= number_format($width, 1) ?>%
-                    </progress>
-
-                </div>
-
-            </div>
-
-        <?php endforeach; ?>
-
-    <?php endif; ?>
-
-</div>
-
-
-
-<!-- SCHOOL YEAR ANALYTICS -->
-
-<div class="analytics-status-card">
-
-    <h3>Enrollment per School Year</h3>
-
-    <?php
-    $maxSchoolYear = 0;
-
-    foreach ($schoolYearAnalytics as $item) {
-        $maxSchoolYear = max(
-            $maxSchoolYear,
-            (int) $item['total_enrollments']
-        );
-    }
-    ?>
-
-    <?php if (empty($schoolYearAnalytics)): ?>
-
-        <p>No school year data available.</p>
-
-    <?php else: ?>
-
-        <?php foreach ($schoolYearAnalytics as $item): ?>
-
-            <?php
-            $count = (int) $item['total_enrollments'];
-
-            $width = $maxSchoolYear > 0
-                ? ($count / $maxSchoolYear) * 100
-                : 0;
-
-            $width = max(0, min(100, $width));
-            ?>
-
-            <div class="analytics-status-item">
-
-                <div class="analytics-status-header">
-
-                    <strong>
-                        <?= htmlspecialchars(
-                            (string) $item['school_year'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>
-                    </strong>
-
-                    <span>
-                        <?= number_format($count) ?>
-                    </span>
-
-                </div>
-
-                <div class="analytics-progress-track">
-
-                    <progress
-                        class="analytics-progress"
-                        value="<?= htmlspecialchars(
-                            (string) $width,
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>"
-                        max="100">
-                        <?= number_format($width, 1) ?>%
-                    </progress>
-
-                </div>
-
-            </div>
-
-        <?php endforeach; ?>
-
-    <?php endif; ?>
-
-</div>
-
-
-
-<!-- SEMESTER ANALYTICS -->
-
-<div class="analytics-status-card">
-
-    <h3>Enrollment per Semester</h3>
-
-    <?php
-    $maxSemester = 0;
-
-    foreach ($semesterAnalytics as $item) {
-        $maxSemester = max(
-            $maxSemester,
-            (int) $item['total_enrollments']
-        );
-    }
-    ?>
-
-    <?php if (empty($semesterAnalytics)): ?>
-
-        <p>No semester data available.</p>
-
-    <?php else: ?>
-
-        <?php foreach ($semesterAnalytics as $item): ?>
-
-            <?php
-            $count = (int) $item['total_enrollments'];
-
-            $width = $maxSemester > 0
-                ? ($count / $maxSemester) * 100
-                : 0;
-
-            $width = max(0, min(100, $width));
-            ?>
-
-            <div class="analytics-status-item">
-
-                <div class="analytics-status-header">
-
-                    <strong>
-                        <?= htmlspecialchars(
-                            (string) $item['school_year'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>
-
-                        -
-
-                        <?= htmlspecialchars(
-                            (string) $item['semester_name'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>
-                    </strong>
-
-                    <span>
-                        <?= number_format($count) ?>
-                    </span>
-
-                </div>
-
-                <div class="analytics-progress-track">
-
-                    <progress
-                        class="analytics-progress"
-                        value="<?= htmlspecialchars(
-                            (string) $width,
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>"
-                        max="100">
-                        <?= number_format($width, 1) ?>%
-                    </progress>
-
-                </div>
-
-            </div>
-
-        <?php endforeach; ?>
-
-    <?php endif; ?>
-
-</div>
-
-
-    <!-- PRINT -->
-
-    <div style="margin-bottom:20px;">
-
-        <button type="button" onclick="window.print()">
-            Print Analytics Report
-        </button>
-
-    </div>
-
-</div>
-
 <style>
-
-@media print {
-
-    nav,
-    button,
-    a {
-        display:none !important;
+    .aa-wrapper {
+        --aa-surface: #ffffff;
+        --aa-border: #e2e8f0;
+        --aa-text: #0f172a;
+        --aa-muted: #64748b;
+        --aa-primary: #2563eb;
+        --aa-primary-hover: #1d4ed8;
+        padding: 24px;
+        color: var(--aa-text);
+        font-family: inherit;
     }
 
-    body {
-        font-size:11px;
+    /* Header Card */
+    .aa-header-card {
+        background: var(--aa-surface);
+        border: 1px solid var(--aa-border);
+        border-radius: 12px;
+        padding: 20px 24px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 14px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        margin-bottom: 18px;
     }
 
-    .container {
-        width:100%;
-        max-width:100%;
+    .aa-eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #2563eb;
+        margin-bottom: 4px;
     }
 
-    h2 {
-        font-size:18px;
+    .aa-title {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 700;
+        color: var(--aa-text);
     }
 
-    h3 {
-        font-size:14px;
+    .aa-subtitle {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        color: var(--aa-muted);
     }
 
-}
+    /* Buttons */
+    .aa-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 15px;
+        border-radius: 8px;
+        text-decoration: none;
+        border: 1px solid transparent;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+        transition: all 0.15s ease;
+        white-space: nowrap;
+    }
 
+    .aa-btn-primary {
+        background: var(--aa-primary);
+        color: #ffffff;
+        box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+    }
 
+    .aa-btn-primary:hover {
+        background: var(--aa-primary-hover);
+    }
 
-/* ENROLLMENT STATUS DISTRIBUTION */
+    /* Summary Strip */
+    .aa-stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 12px;
+        margin-bottom: 20px;
+    }
 
-.analytics-status-card {
-    border: 1px solid #ddd;
-    border-radius: 10px;
-    padding: 20px;
-    margin-bottom: 30px;
-}
+    .aa-stat-card {
+        background: var(--aa-surface);
+        border: 1px solid var(--aa-border);
+        border-radius: 10px;
+        padding: 15px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
 
-.analytics-status-item {
-    margin-bottom: 20px;
-}
+    .aa-stat-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--aa-muted);
+    }
 
-.analytics-status-header {
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 5px;
-    gap: 10px;
-}
+    .aa-stat-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
 
-.analytics-progress-track {
-    width: 100%;
-}
+    .aa-stat-value {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--aa-text);
+        font-variant-numeric: tabular-nums;
+    }
 
-.analytics-progress {
-    appearance: none;
-    -webkit-appearance: none;
-    display: block;
-    width: 100%;
-    height: 22px;
-    border: none;
-    border-radius: 5px;
-    overflow: hidden;
-    background: #eee;
-}
+    .aa-stat-pill {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #15803d;
+        background: #dcfce7;
+        padding: 2px 7px;
+        border-radius: 999px;
+    }
 
-.analytics-progress::-webkit-progress-bar {
-    background: #eee;
-    border-radius: 5px;
-}
+    /* 2-Column Analytics Grid */
+    .aa-panels-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+        gap: 18px;
+        margin-bottom: 18px;
+    }
 
-.analytics-progress::-webkit-progress-value {
-    background: #64748b;
-    border-radius: 5px;
-}
+    .aa-panel {
+        background: var(--aa-surface);
+        border: 1px solid var(--aa-border);
+        border-radius: 12px;
+        padding: 20px 22px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        display: flex;
+        flex-direction: column;
+    }
 
-.analytics-progress::-moz-progress-bar {
-    background: #64748b;
-    border-radius: 5px;
-}
+    .aa-panel-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 10px;
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid #f1f5f9;
+    }
 
+    .aa-panel-title {
+        margin: 0;
+        font-size: 15.5px;
+        font-weight: 700;
+        color: var(--aa-text);
+    }
 
+    .aa-panel-meta {
+        font-size: 12px;
+        color: var(--aa-muted);
+    }
 
+    /* Bar Rows */
+    .aa-bar-list {
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+    }
+
+    .aa-bar-item {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .aa-bar-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        font-size: 13.5px;
+    }
+
+    .aa-bar-label {
+        font-weight: 600;
+        color: #1e293b;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .aa-bar-sublabel {
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--aa-muted);
+    }
+
+    .aa-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+    }
+
+    .aa-bar-metric {
+        font-weight: 700;
+        color: #0f172a;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .aa-pct-tag {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--aa-muted);
+        background: #f1f5f9;
+        padding: 1.5px 7px;
+        border-radius: 999px;
+    }
+
+    .aa-track {
+        width: 100%;
+        height: 10px;
+        background: #f1f5f9;
+        border-radius: 999px;
+        overflow: hidden;
+    }
+
+    .aa-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: #2563eb;
+        transition: width 0.25s ease;
+    }
+
+    .aa-empty-note {
+        padding: 28px 16px;
+        text-align: center;
+        color: var(--aa-muted);
+        font-size: 13.5px;
+        background: #f8fafc;
+        border-radius: 8px;
+        border: 1px dashed #cbd5e1;
+    }
+
+    /* Print-Only Header */
+    .aa-print-header {
+        display: none;
+    }
+
+    @media (max-width: 768px) {
+        .aa-wrapper {
+            padding: 12px;
+        }
+        .aa-panels-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    @media print {
+        * {
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+
+        nav,
+        header,
+        footer,
+        .aa-header-card,
+        button,
+        a {
+            display: none !important;
+        }
+
+        body {
+            background: #ffffff !important;
+            color: #000000 !important;
+            font-size: 10px !important;
+        }
+
+        .aa-wrapper {
+            width: 100% !important;
+            max-width: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+
+        .aa-print-header {
+            display: block !important;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #0f172a;
+        }
+
+        .aa-print-header h1 {
+            margin: 0 0 4px;
+            font-size: 16px;
+        }
+
+        .aa-print-meta {
+            font-size: 10px;
+            color: #334155;
+        }
+
+        .aa-stats-grid {
+            grid-template-columns: repeat(5, 1fr) !important;
+            gap: 8px !important;
+            margin-bottom: 12px !important;
+        }
+
+        .aa-stat-card {
+            padding: 8px 10px !important;
+            box-shadow: none !important;
+        }
+
+        .aa-stat-value {
+            font-size: 15px !important;
+        }
+
+        .aa-panels-grid {
+            grid-template-columns: repeat(2, 1fr) !important;
+            gap: 12px !important;
+        }
+
+        .aa-panel {
+            padding: 12px 14px !important;
+            box-shadow: none !important;
+            break-inside: avoid;
+        }
+    }
 </style>
+
+<div class="aa-wrapper">
+
+    <!-- Print-Only Official Report Header -->
+    <div class="aa-print-header">
+        <h1>Academic Information System — Academic &amp; Enrollment Analytics</h1>
+        <div class="aa-print-meta">
+            <strong>Total Enrollments:</strong> <?= number_format($totalEnrollments) ?> &bull;
+            <strong>Generated:</strong> <?= date('M d, Y g:i A') ?>
+        </div>
+    </div>
+
+    <!-- Screen Header -->
+    <div class="aa-header-card">
+        <div>
+            <div class="aa-eyebrow">Academic Intelligence</div>
+            <h2 class="aa-title">Academic / Enrollment Analytics</h2>
+            <p class="aa-subtitle">Enrollment statistics, status distribution, and multi-term academic trends.</p>
+        </div>
+
+        <button
+            type="button"
+            onclick="window.print()"
+            class="aa-btn aa-btn-primary"
+        >
+            &#128424; Print Analytics Report
+        </button>
+    </div>
+
+    <!-- Summary KPI Cards -->
+    <div class="aa-stats-grid">
+        <div class="aa-stat-card">
+            <span class="aa-stat-label">Total Enrollments</span>
+            <div class="aa-stat-row">
+                <span class="aa-stat-value"><?= number_format($totalEnrollments) ?></span>
+            </div>
+        </div>
+
+        <div class="aa-stat-card">
+            <span class="aa-stat-label">Approved</span>
+            <div class="aa-stat-row">
+                <span class="aa-stat-value" style="color:#15803d;">
+                    <?= number_format($approvedEnrollments) ?>
+                </span>
+                <?php if ($approvalRate !== null): ?>
+                    <span class="aa-stat-pill"><?= $approvalRate ?>%</span>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <div class="aa-stat-card">
+            <span class="aa-stat-label">Pending</span>
+            <div class="aa-stat-row">
+                <span class="aa-stat-value" style="color:#b45309;">
+                    <?= number_format($pendingEnrollments) ?>
+                </span>
+            </div>
+        </div>
+
+        <div class="aa-stat-card">
+            <span class="aa-stat-label">Rejected</span>
+            <div class="aa-stat-row">
+                <span class="aa-stat-value" style="color:#b91c1c;">
+                    <?= number_format($rejectedEnrollments) ?>
+                </span>
+            </div>
+        </div>
+
+        <div class="aa-stat-card">
+            <span class="aa-stat-label">Cancelled</span>
+            <div class="aa-stat-row">
+                <span class="aa-stat-value" style="color:#475569;">
+                    <?= number_format($cancelledEnrollments) ?>
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Row 1: Status Distribution & Program Breakdown -->
+    <div class="aa-panels-grid">
+
+        <!-- Enrollment Status Distribution -->
+        <div class="aa-panel">
+            <div class="aa-panel-header">
+                <h3 class="aa-panel-title">Enrollment Status Distribution</h3>
+                <span class="aa-panel-meta">Share of total</span>
+            </div>
+
+            <div class="aa-bar-list">
+                <?php foreach ($statusData as $status => $meta): ?>
+                    <?php
+                    $count = (int) $meta['count'];
+                    $percentage = analyticsBarWidth((float) $count, (float) $totalEnrollments);
+                    ?>
+
+                    <div class="aa-bar-item">
+                        <div class="aa-bar-top">
+                            <span class="aa-bar-label">
+                                <span
+                                    class="aa-dot"
+                                    style="background: <?= analyticsEscape($meta['color']) ?>;"
+                                ></span>
+                                <?= analyticsEscape($status) ?>
+                            </span>
+
+                            <span class="aa-bar-metric">
+                                <?= number_format($count) ?>
+                                <span
+                                    class="aa-pct-tag"
+                                    style="background:<?= analyticsEscape($meta['badgeBg']) ?>;color:<?= analyticsEscape($meta['badgeText']) ?>;"
+                                >
+                                    <?= number_format($percentage, 1) ?>%
+                                </span>
+                            </span>
+                        </div>
+
+                        <div class="aa-track">
+                            <div
+                                class="aa-fill"
+                                style="width: <?= number_format($percentage, 2) ?>%; background: <?= analyticsEscape($meta['color']) ?>;"
+                            ></div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <!-- Enrollment per Program -->
+        <div class="aa-panel">
+            <div class="aa-panel-header">
+                <h3 class="aa-panel-title">Enrollment per Program</h3>
+                <span class="aa-panel-meta"><?= count($programAnalytics) ?> program(s)</span>
+            </div>
+
+            <?php if (empty($programAnalytics)): ?>
+                <div class="aa-empty-note">No program analytics data available.</div>
+            <?php else: ?>
+                <div class="aa-bar-list">
+                    <?php foreach ($programAnalytics as $item): ?>
+                        <?php
+                        $count = (int) ($item['total_enrollments'] ?? 0);
+                        $width = analyticsBarWidth((float) $count, (float) $maxProgram);
+                        $share = $totalEnrollments > 0
+                            ? round(($count / $totalEnrollments) * 100, 1)
+                            : 0.0;
+                        $programCode = trim((string) ($item['program_code'] ?? ''));
+                        $programName = trim((string) ($item['program_name'] ?? ''));
+                        ?>
+
+                        <div class="aa-bar-item">
+                            <div class="aa-bar-top">
+                                <span class="aa-bar-label">
+                                    <?= analyticsEscape($programCode !== '' ? $programCode : 'Unknown') ?>
+                                    <?php if ($programName !== ''): ?>
+                                        <span class="aa-bar-sublabel">
+                                            — <?= analyticsEscape($programName) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </span>
+
+                                <span class="aa-bar-metric">
+                                    <?= number_format($count) ?>
+                                    <span class="aa-pct-tag"><?= number_format($share, 1) ?>%</span>
+                                </span>
+                            </div>
+
+                            <div class="aa-track">
+                                <div
+                                    class="aa-fill"
+                                    style="width: <?= number_format($width, 2) ?>%; background: #2563eb;"
+                                ></div>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+
+    </div>
+
+    <!-- Row 2: Year Level, School Year, & Semester Trends -->
+    <div class="aa-panels-grid">
+
+        <!-- Enrollment per Year Level -->
+        <div class="aa-panel">
+            <div class="aa-panel-header">
+                <h3 class="aa-panel-title">Enrollment per Year Level</h3>
+                <span class="aa-panel-meta">Student distribution</span>
+            </div>
+
+            <?php if (empty($yearLevelAnalytics)): ?>
+                <div class="aa-empty-note">No year-level data available.</div>
+            <?php else: ?>
+                <div class="aa-bar-list">
+                    <?php foreach ($yearLevelAnalytics as $item): ?>
+                        <?php
+                        $count = (int) ($item['total_enrollments'] ?? 0);
+                        $width = analyticsBarWidth((float) $count, (float) $maxYear);
+                        $share = $totalEnrollments > 0
+                            ? round(($count / $totalEnrollments) * 100, 1)
+                            : 0.0;
+                        ?>
+
+                        <div class="aa-bar-item">
+                            <div class="aa-bar-top">
+                                <span class="aa-bar-label">
+                                    Year <?= analyticsEscape((string) ($item['year_level'] ?? '')) ?>
+                                </span>
+
+                                <span class="aa-bar-metric">
+                                    <?= number_format($count) ?>
+                                    <span class="aa-pct-tag"><?= number_format($share, 1) ?>%</span>
+                                </span>
+                            </div>
+
+                            <div class="aa-track">
+                                <div
+                                    class="aa-fill"
+                                    style="width: <?= number_format($width, 2) ?>%; background: #0284c7;"
+                                ></div>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <!-- Enrollment per School Year -->
+        <div class="aa-panel">
+            <div class="aa-panel-header">
+                <h3 class="aa-panel-title">Enrollment per School Year</h3>
+                <span class="aa-panel-meta">Annual trend</span>
+            </div>
+
+            <?php if (empty($schoolYearAnalytics)): ?>
+                <div class="aa-empty-note">No school year data available.</div>
+            <?php else: ?>
+                <div class="aa-bar-list">
+                    <?php foreach ($schoolYearAnalytics as $item): ?>
+                        <?php
+                        $count = (int) ($item['total_enrollments'] ?? 0);
+                        $width = analyticsBarWidth((float) $count, (float) $maxSchoolYear);
+                        ?>
+
+                        <div class="aa-bar-item">
+                            <div class="aa-bar-top">
+                                <span class="aa-bar-label">
+                                    <?= analyticsEscape((string) ($item['school_year'] ?? '')) ?>
+                                </span>
+
+                                <span class="aa-bar-metric">
+                                    <?= number_format($count) ?>
+                                </span>
+                            </div>
+
+                            <div class="aa-track">
+                                <div
+                                    class="aa-fill"
+                                    style="width: <?= number_format($width, 2) ?>%; background: #4f46e5;"
+                                ></div>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+
+    </div>
+
+    <!-- Row 3: Full-Width Semester Trend -->
+    <div class="aa-panel">
+        <div class="aa-panel-header">
+            <h3 class="aa-panel-title">Enrollment per Semester</h3>
+            <span class="aa-panel-meta">Term-by-term comparison</span>
+        </div>
+
+        <?php if (empty($semesterAnalytics)): ?>
+            <div class="aa-empty-note">No semester data available.</div>
+        <?php else: ?>
+            <div class="aa-bar-list">
+                <?php foreach ($semesterAnalytics as $item): ?>
+                    <?php
+                    $count = (int) ($item['total_enrollments'] ?? 0);
+                    $width = analyticsBarWidth((float) $count, (float) $maxSemester);
+                    ?>
+
+                    <div class="aa-bar-item">
+                        <div class="aa-bar-top">
+                            <span class="aa-bar-label">
+                                <?= analyticsEscape((string) ($item['school_year'] ?? '')) ?>
+                                &mdash;
+                                <?= analyticsEscape((string) ($item['semester_name'] ?? '')) ?>
+                            </span>
+
+                            <span class="aa-bar-metric">
+                                <?= number_format($count) ?>
+                            </span>
+                        </div>
+
+                        <div class="aa-track">
+                            <div
+                                class="aa-fill"
+                                style="width: <?= number_format($width, 2) ?>%; background: #0d9488;"
+                            ></div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+
+</div>

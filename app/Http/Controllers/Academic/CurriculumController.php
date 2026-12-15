@@ -42,6 +42,13 @@ class CurriculumController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = $this->getFormData();
 
         if (!$this->validate($data)) {
@@ -109,6 +116,13 @@ class CurriculumController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $curriculum = $this->curriculum->find($id);
 
         if (!$curriculum) {
@@ -163,6 +177,13 @@ class CurriculumController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         try {
             $curriculum = $this->curriculum->find($id);
 
@@ -211,7 +232,7 @@ class CurriculumController extends \BaseController
 
             $username = $_SESSION['username'] ?? 'System';
 
-            $auditLog = new AuditLog();
+            $auditLog = new \AuditLog();
 
             $auditLog->log(
                 $userId,

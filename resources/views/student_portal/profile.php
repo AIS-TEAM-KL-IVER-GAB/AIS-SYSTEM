@@ -1,1340 +1,1004 @@
-
 <?php
-/** @var array $student */
-/** @var string $csrfToken */
+/** @var array|false $student */
 /** @var string|null $message */
 /** @var string $messageType */
 /** @var array $missingFields */
+/** @var string $csrfToken */
 
-$student = $student ?? [];
-$csrfToken = $csrfToken ?? '';
-$message = $message ?? '';
+$e = fn($s) => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
+
+$student = is_array($student ?? null) ? $student : [];
+$message = $message ?? null;
 $messageType = $messageType ?? 'success';
 $missingFields = $missingFields ?? [];
+$csrfToken = $csrfToken ?? '';
 
-function profileEscape($value): string
-{
-    return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
-}
+$firstName = trim((string) ($student['first_name'] ?? ''));
+$middleName = trim((string) ($student['middle_name'] ?? ''));
+$lastName = trim((string) ($student['last_name'] ?? ''));
+$extName = trim((string) ($student['ext_name'] ?? $student['suffix'] ?? ''));
 
-$firstName = $student['first_name'] ?? '';
-$middleName = $student['middle_name'] ?? '';
-$lastName = $student['last_name'] ?? '';
-$birthDate = $student['birth_date'] ?? '';
-$email = $student['email'] ?? '';
-$contactNumber = $student['contact_number'] ?? '';
-$sexAtBirth = $student['sex_at_birth'] ?? '';
-$birthPlace = $student['birth_place'] ?? '';
-$civilStatus = $student['civil_status'] ?? '';
-$sexualOrientation = $student['sexual_orientation'] ?? '';
-$genderIdentity = $student['gender_identity'] ?? '';
-$citizenship = $student['citizenship'] ?? '';
-$religion = $student['religion'] ?? '';
+$fullName = trim(implode(' ', array_filter([
+    $firstName,
+    $middleName,
+    $lastName,
+    ($extName !== '' && strtolower($extName) !== 'none') ? $extName : '',
+])));
 
-$region = 'Region III - Central Luzon';
-$province = $student['province'] ?? '';
-$city = $student['city'] ?? '';
-$barangay = $student['barangay'] ?? '';
+$studentNumber = trim((string) ($student['student_number'] ?? 'N/A'));
+$programLabel = trim(implode(' — ', array_filter([
+    trim((string) ($student['program_code'] ?? '')),
+    trim((string) ($student['program_name'] ?? '')),
+])));
+$departmentLabel = trim((string) ($student['department_name'] ?? 'College of Computer Studies'));
+$statusRaw = strtolower(trim((string) ($student['student_status'] ?? 'active')));
+$statusLabel = $statusRaw !== '' ? ucwords(str_replace('_', ' ', $statusRaw)) : 'Active';
+$statusBadgeClass = in_array($statusRaw, ['active', 'enrolled', 'officially_enrolled'], true)
+    ? 'status-active'
+    : 'status-pending';
 
-$houseLotStreet = trim(
-    (string) ($student['house_lot_no'] ?? '') . ' ' .
-    (string) ($student['street'] ?? '')
-);
+$profilePic = trim((string) ($student['profile_picture'] ?? ''));
+$avatarUrl = $profilePic !== ''
+    ? '/uploads/profile_pictures/' . basename($profilePic)
+    : '';
 
-$zipCode = $student['zip_code'] ?? '';
-
-$profilePicture = $student['profile_picture'] ?? '';
-$pictureUrl = '';
-
-if ($profilePicture !== '') {
-    if (
-        str_starts_with($profilePicture, 'http://') ||
-        str_starts_with($profilePicture, 'https://')
-    ) {
-        $pictureUrl = $profilePicture;
-    } else {
-        $pictureUrl = '/uploads/profile_pictures/' .
-            rawurlencode(basename($profilePicture));
+$initials = '';
+foreach (preg_split('/\s+/', $fullName) ?: [] as $part) {
+    $clean = ltrim($part, ',');
+    if ($clean !== '') {
+        $initials .= strtoupper(mb_substr($clean, 0, 1));
+    }
+    if (mb_strlen($initials) >= 2) {
+        break;
     }
 }
 
-$sexOptions = [
-    'Female',
-    'Male'
-];
+$extNameCurrent = $extName !== '' ? $extName : 'None';
+$civilStatusCurrent = trim((string) ($student['civil_status'] ?? ''));
+$sexAtBirthCurrent = trim((string) ($student['sex_at_birth'] ?? ''));
+$sexualOrientationCurrent = trim((string) ($student['sexual_orientation'] ?? ''));
+$genderIdentityCurrent = trim((string) ($student['gender_identity'] ?? ''));
+$citizenshipCurrent = trim((string) ($student['citizenship'] ?? ''));
 
-$civilStatusOptions = [
-    'Divorced',
-    'Married',
-    'Separated',
-    'Single',
-    'Widowed'
-];
+$regionCurrent = trim((string) ($student['region'] ?? 'REGION III (CENTRAL LUZON)'));
+if ($regionCurrent === '') {
+    $regionCurrent = 'REGION III (CENTRAL LUZON)';
+}
+$provinceCurrent = trim((string) ($student['province'] ?? ''));
+$cityCurrent = trim((string) ($student['city'] ?? ''));
+$barangayCurrent = trim((string) ($student['barangay'] ?? ''));
 
+$contactRaw = trim((string) ($student['contact_number'] ?? ''));
+$contactDisplay = preg_replace('/^\+?63\s*/', '', $contactRaw);
+
+// Dropdown option lists matching reference screenshot
+$extNameOptions = ['None', 'Jr.', 'Sr.', 'II', 'III', 'IV', 'V'];
+$civilStatusOptions = ['Single', 'Married', 'Separated', 'Divorced', 'Widowed'];
+$sexAtBirthOptions = ['Male', 'Female'];
 $sexualOrientationOptions = [
-    'Asexual',
-    'Bisexual',
-    'Gay',
+    'Decline to Answer',
     'Heterosexual',
+    'Gay',
     'Lesbian',
+    'Bisexual',
     'Pansexual',
+    'Asexual',
     'Queer',
     'Questioning',
     'Other',
-    'Decline to Answer'
 ];
-
 $genderIdentityOptions = [
-    'Man',
-    'Woman',
-    'Agender',
-    'Genderqueer',
-    'Non-binary',
+    'Male/Man',
+    'Female/Woman',
     'Transgender Man',
     'Transgender Woman',
+    'Non-binary',
+    'Genderqueer',
+    'Agender',
     'Other',
-    'Decline to Answer'
+    'Decline to Answer',
 ];
-
 $citizenshipOptions = [
+    'Filipino',
     'American',
     'Chinese',
-    'Filipino',
-    'German',
-    'Indian',
     'Japanese',
     'Korean',
+    'Indian',
+    'German',
     'Taiwanese',
-    'Others'
-];
-
-$requiredFieldNames = [
-    'birth_date' => 'Date of Birth',
-    'email' => 'Email Address',
-    'contact_number' => 'Contact Number',
-    'sex_at_birth' => 'Sex at Birth',
-    'birth_place' => 'Place of Birth',
-    'civil_status' => 'Civil Status',
-    'citizenship' => 'Citizenship',
-    'province' => 'Province',
-    'city' => 'City / Municipality',
-    'barangay' => 'Barangay',
-    'house_lot_no' => 'House No. / Lot No. / Street',
-    'zip_code' => 'ZIP Code'
+    'Others',
 ];
 ?>
 
 <style>
-.profile-container {
-    max-width: 1100px;
-    margin: 0 auto;
-}
-
-.profile-card {
-    background: #fff;
-    border: 1px solid #e5e7eb;
-    border-radius: 12px;
-    padding: 24px;
-    margin-bottom: 22px;
-    box-shadow: 0 2px 8px rgba(0,0,0,.04);
-}
-
-.profile-section-title {
-    font-size: 18px;
-    font-weight: 700;
-    margin-bottom: 18px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #e5e7eb;
-    color: #1f2937;
-}
-
-.profile-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-}
-
-.profile-field {
+.ais-ccs-banner {
+    background: linear-gradient(120deg, var(--ais-primary, #1f3c88) 0%, #2b54b8 55%, #3c6fe0 100%);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+    box-shadow: 0 6px 18px rgba(31, 60, 136, 0.16);
     display: flex;
-    flex-direction: column;
-    gap: 7px;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
 }
 
-.profile-field.full-width {
-    grid-column: 1 / -1;
-}
-
-.profile-field label {
-    font-size: 14px;
-    font-weight: 600;
-    color: #374151;
-}
-
-.required-mark {
-    color: #dc2626;
+.ais-ccs-banner-eyebrow {
+    display: inline-block;
+    font-size: 11px;
     font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    margin-bottom: 6px;
 }
 
-.profile-field input,
-.profile-field select {
-    width: 100%;
-    min-height: 42px;
-    padding: 9px 12px;
-    border: 1px solid #d1d5db;
-    border-radius: 7px;
-    background: #fff;
-    color: #111827;
-    font-size: 14px;
-    box-sizing: border-box;
+.ais-ccs-banner h1 {
+    margin: 0 0 4px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #ffffff;
 }
 
-.profile-field input:focus,
-.profile-field select:focus {
-    outline: none;
-    border-color: #2563eb;
-    box-shadow: 0 0 0 3px rgba(37,99,235,.12);
+.ais-ccs-banner p {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.9);
 }
 
-.profile-field input[readonly],
-.profile-field input:disabled,
-.profile-field select:disabled {
-    background: #f3f4f6;
-    color: #6b7280;
-    cursor: not-allowed;
+.ais-ccs-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.15s ease;
 }
 
-.profile-field .field-error {
-    border-color: #dc2626 !important;
-    background: #fff7f7;
+.ais-ccs-btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
 }
 
-.field-error-text {
-    color: #dc2626;
-    font-size: 12px;
-    display: none;
+.ais-ccs-profile-layout {
+    display: grid;
+    grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
 }
 
-.field-error-text.visible {
+.ais-ccs-side-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+}
+
+.ais-ccs-avatar {
+    width: 108px;
+    height: 108px;
+    border-radius: 12px;
+    object-fit: cover;
+    border: 2px solid #dbe4f3;
+    background: #eef3fb;
+    margin: 0 auto 12px;
     display: block;
 }
 
-.profile-picture-area {
+.ais-ccs-avatar-fallback {
+    width: 108px;
+    height: 108px;
+    border-radius: 12px;
+    margin: 0 auto 12px;
     display: flex;
     align-items: center;
-    gap: 20px;
-    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--ais-primary, #1f3c88);
+    background: #eef3fb;
+    border: 2px solid #dbe4f3;
 }
 
-.profile-picture-preview {
-    width: 120px;
-    height: 120px;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 3px solid #e5e7eb;
-    background: #f3f4f6;
+.ais-ccs-student-name {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
 }
 
-.profile-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    margin-top: 20px;
-}
-
-.profile-button {
-    border: 0;
-    border-radius: 7px;
-    padding: 10px 18px;
-    font-weight: 600;
-    cursor: pointer;
-    font-size: 14px;
-}
-
-.profile-button-primary {
-    background: #2563eb;
-    color: #fff;
-}
-
-.profile-button-secondary {
-    background: #e5e7eb;
-    color: #1f2937;
-}
-
-.profile-button:hover {
-    opacity: .9;
-}
-
-.profile-alert {
-    padding: 14px 16px;
-    border-radius: 7px;
-    margin-bottom: 18px;
-}
-
-.profile-alert-success {
-    background: #dcfce7;
-    color: #166534;
-    border: 1px solid #86efac;
-}
-
-.profile-alert-error {
-    background: #fee2e2;
-    color: #991b1b;
-    border: 1px solid #fca5a5;
-}
-
-.profile-alert ul {
-    margin: 9px 0 0 20px;
-    padding: 0;
-}
-
-.profile-alert li {
-    margin-bottom: 4px;
-}
-
-.profile-help {
+.ais-ccs-student-sub {
+    margin: 0 0 14px;
     font-size: 12px;
-    color: #6b7280;
+    color: #64748b;
 }
 
-@media (max-width: 700px) {
-    .profile-grid {
+.ais-ccs-meta-list {
+    text-align: left;
+    border-top: 1px solid #f1f5f9;
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+}
+
+.ais-ccs-meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ais-ccs-meta-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+}
+
+.ais-ccs-meta-val {
+    font-weight: 600;
+    color: #0f172a;
+    word-break: break-word;
+}
+
+.ais-ccs-form-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 22px;
+}
+
+.ais-ccs-section-heading {
+    margin: 22px 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ais-primary, #1f3c88);
+}
+
+.ais-ccs-section-heading:first-child {
+    margin-top: 0;
+}
+
+.ais-ccs-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 16px;
+}
+
+.ais-ccs-grid-name {
+    display: grid;
+    grid-template-columns: minmax(180px, 2fr) minmax(150px, 1.5fr) minmax(180px, 2fr) minmax(110px, 1fr);
+    gap: 14px;
+}
+
+.ais-ccs-grid-personal {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
+}
+
+.ais-ccs-grid-address {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.ais-ccs-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 6px;
+}
+
+.ais-ccs-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.ais-ccs-prefix {
+    padding: 9px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+}
+
+.ais-ccs-control {
+    width: 100%;
+    padding: 9px 12px;
+    font-size: 13px;
+    color: #0f172a;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ais-ccs-prefix + .ais-ccs-control {
+    border-radius: 0 8px 8px 0;
+}
+
+.ais-ccs-control:focus {
+    outline: none;
+    border-color: var(--ais-primary, #1f3c88);
+    box-shadow: 0 0 0 3px rgba(31, 60, 136, 0.12);
+}
+
+.ais-ccs-locked {
+    background: #f1f5f9 !important;
+    color: #475569 !important;
+    padding-right: 34px !important;
+    cursor: not-allowed;
+}
+
+.ais-ccs-lock-icon {
+    position: absolute;
+    right: 11px;
+    color: #64748b;
+    font-size: 13px;
+    pointer-events: none;
+}
+
+.ais-ccs-submit-btn {
+    background: var(--ais-primary, #1f3c88);
+    color: #ffffff;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 22px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.ais-ccs-submit-btn:hover {
+    background: #172e6b;
+}
+
+@media (max-width: 1100px) {
+    .ais-ccs-grid-address {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 900px) {
+    .ais-ccs-profile-layout {
         grid-template-columns: 1fr;
     }
 
-    .profile-field.full-width {
-        grid-column: auto;
+    .ais-ccs-grid-name {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+}
 
-    .profile-card {
-        padding: 16px;
+@media (max-width: 600px) {
+    .ais-ccs-grid-name,
+    .ais-ccs-grid-address {
+        grid-template-columns: 1fr;
     }
 }
 </style>
 
-<div class="profile-container">
+<section class="ais-page" aria-labelledby="student-profile-heading">
+    <header class="ais-ccs-banner">
+        <div>
+            <span class="ais-ccs-banner-eyebrow">AIS-THEME CCS &bull; Student Portal</span>
+            <h1 id="student-profile-heading">My Profile</h1>
+            <p>Update your allowed personal details, contact number, and current address</p>
+        </div>
+        <a href="/dashboard" class="ais-ccs-btn-ghost">&larr; Back to Dashboard</a>
+    </header>
 
-    <h2 style="margin-bottom:20px;">My Profile</h2>
-
-    <?php if ($message !== ''): ?>
-        <div class="profile-alert <?= $messageType === 'error' ? 'profile-alert-error' : 'profile-alert-success' ?>">
-            <strong>
-                <?= $messageType === 'error' ? 'Please check your information.' : 'Success!' ?>
-            </strong>
-
-            <div><?= profileEscape($message) ?></div>
-
+    <?php if (!empty($message)): ?>
+        <div class="alert <?= $messageType === 'error' ? 'alert-danger' : 'alert-success' ?>" role="alert">
+            <strong><?= $e($message) ?></strong>
             <?php if (!empty($missingFields)): ?>
-                <strong style="display:block;margin-top:12px;">
-                    The following fields are required:
-                </strong>
-
-                <ul>
-                    <?php foreach ($missingFields as $field): ?>
-                        <li><?= profileEscape($field) ?></li>
+                <ul style="margin: 8px 0 0 18px;">
+                    <?php foreach ($missingFields as $label): ?>
+                        <li><?= $e($label) ?></li>
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
         </div>
     <?php endif; ?>
 
-    <div
-        id="clientValidationMessage"
-        class="profile-alert profile-alert-error"
-        style="display:none;"
-        role="alert"
-        aria-live="polite"
-    >
-        <strong>Please complete the required fields.</strong>
-        <div>The following fields are missing:</div>
-        <ul id="clientMissingFields"></ul>
-    </div>
-
-    <form
-        id="studentProfileForm"
-        action="/AIS/student-portal/profile/update"
-        method="POST"
-        enctype="multipart/form-data"
-        novalidate
-    >
-
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= profileEscape($csrfToken) ?>"
-        >
-
-        <!-- PROFILE PICTURE -->
-        <div class="profile-card">
-            <h3 class="profile-section-title">Profile Picture</h3>
-
-            <div class="profile-picture-area">
-
-                <?php if ($pictureUrl !== ''): ?>
-
+    <?php if (empty($student)): ?>
+        <div class="ais-ccs-form-card">
+            <p class="empty-cell">Student profile record not found.</p>
+        </div>
+    <?php else: ?>
+        <div class="ais-ccs-profile-layout">
+            <aside class="ais-ccs-side-card" aria-label="Student summary">
+                <?php if ($avatarUrl !== ''): ?>
                     <img
-                        id="profilePicturePreview"
-                        class="profile-picture-preview"
-                        src="<?= profileEscape($pictureUrl) ?>"
-                        alt="Profile Picture"
+                        src="<?= $e($avatarUrl) ?>"
+                        alt="Profile picture of <?= $e($fullName !== '' ? $fullName : 'Student') ?>"
+                        class="ais-ccs-avatar"
                     >
-
                 <?php else: ?>
-
-                    <div
-                        id="profilePicturePlaceholder"
-                        class="profile-picture-preview"
-                        style="display:flex;align-items:center;justify-content:center;"
-                    >
-                        <span style="font-size:42px;color:#9ca3af;">&#128100;</span>
+                    <div class="ais-ccs-avatar-fallback" aria-hidden="true">
+                        <?= $e($initials !== '' ? $initials : 'ST') ?>
                     </div>
-
-                    <img
-                        id="profilePicturePreview"
-                        class="profile-picture-preview"
-                        src=""
-                        alt="Profile Picture Preview"
-                        style="display:none;"
-                    >
-
                 <?php endif; ?>
 
-                <div class="profile-field">
-                    <label for="profile_picture">Upload Profile Picture</label>
+                <h2 class="ais-ccs-student-name"><?= $e($fullName !== '' ? $fullName : 'Student') ?></h2>
+                <p class="ais-ccs-student-sub">
+                    <span class="code-badge"><?= $e($studentNumber) ?></span>
+                </p>
 
-                    <input
-                        type="file"
-                        name="profile_picture"
-                        id="profile_picture"
-                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                    >
+                <span class="status-badge <?= $e($statusBadgeClass) ?>">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <?= $e($statusLabel) ?>
+                </span>
 
-                    <span class="profile-help">
-                        JPG, PNG, or WEBP. Maximum file size: 2MB.
-                    </span>
+                <div class="ais-ccs-meta-list">
+                    <div class="ais-ccs-meta-item">
+                        <span class="ais-ccs-meta-label">Department</span>
+                        <span class="ais-ccs-meta-val"><?= $e($departmentLabel) ?></span>
+                    </div>
+                    <div class="ais-ccs-meta-item">
+                        <span class="ais-ccs-meta-label">Program</span>
+                        <span class="ais-ccs-meta-val"><?= $e($programLabel !== '' ? $programLabel : 'N/A') ?></span>
+                    </div>
+                    <div class="ais-ccs-meta-item">
+                        <span class="ais-ccs-meta-label">Email</span>
+                        <span class="ais-ccs-meta-val"><?= $e((string) ($student['email'] ?? 'N/A')) ?></span>
+                    </div>
                 </div>
-
-            </div>
-        </div>
-
-        <!-- PERSONAL INFORMATION -->
-        <div class="profile-card">
-            <h3 class="profile-section-title">Personal Information</h3>
-
-            <div class="profile-grid">
-
-                <div class="profile-field">
-                    <label for="first_name">First Name</label>
-                    <input
-                        type="text"
-                        id="first_name"
-                        value="<?= profileEscape($firstName) ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="middle_name">Middle Name</label>
-                    <input
-                        type="text"
-                        name="middle_name"
-                        id="middle_name"
-                        value="<?= profileEscape($middleName) ?>"
-                        maxlength="100"
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="last_name">Last Name</label>
-                    <input
-                        type="text"
-                        id="last_name"
-                        value="<?= profileEscape($lastName) ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="birth_date">
-                        Date of Birth <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="date"
-                        name="birth_date"
-                        id="birth_date"
-                        value="<?= profileEscape($birthDate) ?>"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">Date of Birth is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="email">
-                        Email Address <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="email"
-                        name="email"
-                        id="email"
-                        value="<?= profileEscape($email) ?>"
-                        maxlength="150"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">Email Address is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="contact_number">
-                        Contact Number <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="text"
-                        name="contact_number"
-                        id="contact_number"
-                        value="<?= profileEscape($contactNumber) ?>"
-                        maxlength="30"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">Contact Number is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="sex_at_birth">
-                        Sex at Birth <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="sex_at_birth"
-                        id="sex_at_birth"
-                        data-required="true"
-                    >
-                        <option value="">Select Sex at Birth</option>
-
-                        <?php foreach ($sexOptions as $option): ?>
-                            <option
-                                value="<?= profileEscape($option) ?>"
-                                <?= $sexAtBirth === $option ? 'selected' : '' ?>
-                            >
-                                <?= profileEscape($option) ?>
-                            </option>
-                        <?php endforeach; ?>
-
-                    </select>
-
-                    <span class="field-error-text">Sex at Birth is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="birth_place">
-                        Place of Birth <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="text"
-                        name="birth_place"
-                        id="birth_place"
-                        value="<?= profileEscape($birthPlace) ?>"
-                        maxlength="150"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">Place of Birth is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="civil_status">
-                        Civil Status <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="civil_status"
-                        id="civil_status"
-                        data-required="true"
-                    >
-                        <option value="">Select Civil Status</option>
-
-                        <?php foreach ($civilStatusOptions as $option): ?>
-                            <option
-                                value="<?= profileEscape($option) ?>"
-                                <?= $civilStatus === $option ? 'selected' : '' ?>
-                            >
-                                <?= profileEscape($option) ?>
-                            </option>
-                        <?php endforeach; ?>
-
-                    </select>
-
-                    <span class="field-error-text">Civil Status is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="sexual_orientation">Sexual Orientation</label>
-
-                    <select
-                        name="sexual_orientation"
-                        id="sexual_orientation"
-                    >
-                        <option value="">Select Sexual Orientation</option>
-
-                        <?php foreach ($sexualOrientationOptions as $option): ?>
-                            <option
-                                value="<?= profileEscape($option) ?>"
-                                <?= $sexualOrientation === $option ? 'selected' : '' ?>
-                            >
-                                <?= profileEscape($option) ?>
-                            </option>
-                        <?php endforeach; ?>
-
-                    </select>
-                </div>
-
-                <div class="profile-field">
-                    <label for="gender_identity">Gender Identity</label>
-
-                    <select
-                        name="gender_identity"
-                        id="gender_identity"
-                    >
-                        <option value="">Select Gender Identity</option>
-
-                        <?php foreach ($genderIdentityOptions as $option): ?>
-                            <option
-                                value="<?= profileEscape($option) ?>"
-                                <?= $genderIdentity === $option ? 'selected' : '' ?>
-                            >
-                                <?= profileEscape($option) ?>
-                            </option>
-                        <?php endforeach; ?>
-
-                    </select>
-                </div>
-
-                <div class="profile-field">
-                    <label for="citizenship">
-                        Citizenship <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="citizenship"
-                        id="citizenship"
-                        data-required="true"
-                    >
-                        <option value="">Select Citizenship</option>
-
-                        <?php foreach ($citizenshipOptions as $option): ?>
-                            <option
-                                value="<?= profileEscape($option) ?>"
-                                <?= $citizenship === $option ? 'selected' : '' ?>
-                            >
-                                <?= profileEscape($option) ?>
-                            </option>
-                        <?php endforeach; ?>
-
-                    </select>
-
-                    <span class="field-error-text">Citizenship is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="religion">Religion</label>
-
-                    <input
-                        type="text"
-                        name="religion"
-                        id="religion"
-                        value="<?= profileEscape($religion) ?>"
-                        maxlength="100"
-                    >
-                </div>
-
-            </div>
-        </div>
-
-        <!-- CURRENT ADDRESS -->
-        <div class="profile-card">
-            <h3 class="profile-section-title">Current Address</h3>
-
-            <div class="profile-grid">
-
-                <div class="profile-field">
-                    <label for="region">Region</label>
-
-                    <input
-                        type="text"
-                        name="region"
-                        id="region"
-                        value="<?= profileEscape($region) ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="province">
-                        Province <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="province"
-                        id="province"
-                        data-required="true"
-                    >
-                        <option value="">Loading provinces...</option>
-                    </select>
-
-                    <span class="field-error-text">Province is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="city">
-                        City / Municipality <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="city"
-                        id="city"
-                        data-required="true"
-                        disabled
-                    >
-                        <option value="">Select Province First</option>
-                    </select>
-
-                    <span class="field-error-text">City / Municipality is required.</span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="barangay">
-                        Barangay <span class="required-mark">*</span>
-                    </label>
-
-                    <select
-                        name="barangay"
-                        id="barangay"
-                        data-required="true"
-                        disabled
-                    >
-                        <option value="">Select City / Municipality First</option>
-                    </select>
-
-                    <span class="field-error-text">Barangay is required.</span>
-                </div>
-
-                <div class="profile-field full-width">
-                    <label for="house_lot_no">
-                        House No. / Lot No. / Street
-                        <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="text"
-                        name="house_lot_no"
-                        id="house_lot_no"
-                        value="<?= profileEscape($houseLotStreet) ?>"
-                        maxlength="300"
-                        placeholder="Enter House No. / Lot No. / Street"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">
-                        House No. / Lot No. / Street is required.
-                    </span>
-                </div>
-
-                <div class="profile-field">
-                    <label for="zip_code">
-                        ZIP Code <span class="required-mark">*</span>
-                    </label>
-
-                    <input
-                        type="text"
-                        name="zip_code"
-                        id="zip_code"
-                        value="<?= profileEscape($zipCode) ?>"
-                        maxlength="10"
-                        data-required="true"
-                    >
-
-                    <span class="field-error-text">ZIP Code is required.</span>
-                </div>
-
-            </div>
-        </div>
-
-        <!-- ACADEMIC INFORMATION -->
-        <div class="profile-card">
-            <h3 class="profile-section-title">Academic Information</h3>
-
-            <div class="profile-grid">
-
-                <div class="profile-field">
-                    <label for="student_number">Student Number</label>
-
-                    <input
-                        type="text"
-                        id="student_number"
-                        value="<?= profileEscape($student['student_number'] ?? '') ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="program">Program</label>
-
-                    <input
-                        type="text"
-                        id="program"
-                        value="<?= profileEscape($student['program_name'] ?? $student['program'] ?? '') ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="department">Department</label>
-
-                    <input
-                        type="text"
-                        id="department"
-                        value="<?= profileEscape($student['department_name'] ?? $student['department'] ?? '') ?>"
-                        readonly
-                    >
-                </div>
-
-                <div class="profile-field">
-                    <label for="student_status">Student Status</label>
-
-                    <input
-                        type="text"
-                        id="student_status"
-                        value="<?= profileEscape($student['student_status'] ?? '') ?>"
-                        readonly
-                    >
-                </div>
-
-            </div>
-        </div>
-
-        <div class="profile-actions">
-
-            <button
-                type="reset"
-                class="profile-button profile-button-secondary"
-                id="resetProfileButton"
+            </aside>
+
+            <form
+                method="POST"
+                action="/student-portal/profile/update"
+                enctype="multipart/form-data"
+                class="ais-ccs-form-card"
             >
-                Reset Changes
-            </button>
+                <input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>">
 
-            <button
-                type="submit"
-                class="profile-button profile-button-primary"
-            >
-                Save Changes
-            </button>
+                <!-- Contact Row (Editable) -->
+                <div class="ais-ccs-grid-2">
+                    <div>
+                        <label class="ais-ccs-label" for="email">Alternate/Personal Email Address*</label>
+                        <input
+                            type="email"
+                            id="email"
+                            name="email"
+                            class="ais-ccs-control"
+                            value="<?= $e((string) ($student['email'] ?? '')) ?>"
+                            required
+                        >
+                    </div>
 
-        </div>
+                    <div>
+                        <label class="ais-ccs-label" for="contact_number">Mobile Number*</label>
+                        <div class="ais-ccs-input-wrap">
+                            <span class="ais-ccs-prefix" aria-hidden="true">+63</span>
+                            <input
+                                type="text"
+                                id="contact_number"
+                                name="contact_number"
+                                class="ais-ccs-control"
+                                value="<?= $e((string) $contactDisplay) ?>"
+                                required
+                            >
+                        </div>
+                    </div>
+                </div>
 
-    </form>
+                <!-- Name Row (Firstname & Lastname Locked; Middlename & Ext Name Editable) -->
+                <div class="ais-ccs-grid-name" style="margin-top: 16px;">
+                    <div>
+                        <label class="ais-ccs-label" for="first_name">Firstname*</label>
+                        <div class="ais-ccs-input-wrap">
+                            <input
+                                type="text"
+                                id="first_name"
+                                class="ais-ccs-control ais-ccs-locked"
+                                value="<?= $e($firstName) ?>"
+                                readonly
+                                aria-readonly="true"
+                            >
+                            <span class="ais-ccs-lock-icon" aria-hidden="true">&#128274;</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="middle_name">Middlename</label>
+                        <input
+                            type="text"
+                            id="middle_name"
+                            name="middle_name"
+                            class="ais-ccs-control"
+                            value="<?= $e($middleName) ?>"
+                        >
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="last_name">Lastname*</label>
+                        <div class="ais-ccs-input-wrap">
+                            <input
+                                type="text"
+                                id="last_name"
+                                class="ais-ccs-control ais-ccs-locked"
+                                value="<?= $e($lastName) ?>"
+                                readonly
+                                aria-readonly="true"
+                            >
+                            <span class="ais-ccs-lock-icon" aria-hidden="true">&#128274;</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="ext_name">Ext Name</label>
+                        <select id="ext_name" name="ext_name" class="ais-ccs-control">
+                            <?php
+                            if ($extNameCurrent !== '' && !in_array($extNameCurrent, $extNameOptions, true)) {
+                                array_unshift($extNameOptions, $extNameCurrent);
+                            }
+                            foreach ($extNameOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($extNameCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Personal & Identity Row (Date of Birth Locked; Others Editable) -->
+                <div class="ais-ccs-grid-personal" style="margin-top: 16px;">
+                    <div>
+                        <label class="ais-ccs-label" for="birth_date">Date of Birth*</label>
+                        <div class="ais-ccs-input-wrap">
+                            <input
+                                type="date"
+                                id="birth_date"
+                                name="birth_date"
+                                class="ais-ccs-control ais-ccs-locked"
+                                value="<?= $e((string) ($student['birth_date'] ?? '')) ?>"
+                                readonly
+                                aria-readonly="true"
+                            >
+                            <span class="ais-ccs-lock-icon" aria-hidden="true">&#128274;</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="birth_place">Place of Birth*</label>
+                        <input
+                            type="text"
+                            id="birth_place"
+                            name="birth_place"
+                            class="ais-ccs-control"
+                            value="<?= $e((string) ($student['birth_place'] ?? '')) ?>"
+                            required
+                        >
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="civil_status">Civil Status*</label>
+                        <select id="civil_status" name="civil_status" class="ais-ccs-control" required>
+                            <option value="">-- Select --</option>
+                            <?php
+                            if ($civilStatusCurrent !== '' && !in_array($civilStatusCurrent, $civilStatusOptions, true)) {
+                                array_unshift($civilStatusOptions, $civilStatusCurrent);
+                            }
+                            foreach ($civilStatusOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($civilStatusCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="sex_at_birth">Sex-at-Birth*</label>
+                        <select id="sex_at_birth" name="sex_at_birth" class="ais-ccs-control" required>
+                            <option value="">-- Select --</option>
+                            <?php
+                            if ($sexAtBirthCurrent !== '' && !in_array($sexAtBirthCurrent, $sexAtBirthOptions, true)) {
+                                array_unshift($sexAtBirthOptions, $sexAtBirthCurrent);
+                            }
+                            foreach ($sexAtBirthOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($sexAtBirthCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="sexual_orientation">Sexual Orientation*</label>
+                        <select id="sexual_orientation" name="sexual_orientation" class="ais-ccs-control">
+                            <option value="">-- Select --</option>
+                            <?php
+                            if ($sexualOrientationCurrent !== '' && !in_array($sexualOrientationCurrent, $sexualOrientationOptions, true)) {
+                                array_unshift($sexualOrientationOptions, $sexualOrientationCurrent);
+                            }
+                            foreach ($sexualOrientationOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($sexualOrientationCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="gender_identity">Gender Identity*</label>
+                        <select id="gender_identity" name="gender_identity" class="ais-ccs-control">
+                            <option value="">-- Select --</option>
+                            <?php
+                            if ($genderIdentityCurrent !== '' && !in_array($genderIdentityCurrent, $genderIdentityOptions, true)) {
+                                array_unshift($genderIdentityOptions, $genderIdentityCurrent);
+                            }
+                            foreach ($genderIdentityOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($genderIdentityCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Citizenship & Religion (Editable) -->
+                <div class="ais-ccs-grid-2" style="margin-top: 16px;">
+                    <div>
+                        <label class="ais-ccs-label" for="citizenship">Citizenship*</label>
+                        <select id="citizenship" name="citizenship" class="ais-ccs-control" required>
+                            <option value="">-- Select --</option>
+                            <?php
+                            if ($citizenshipCurrent !== '' && !in_array($citizenshipCurrent, $citizenshipOptions, true)) {
+                                array_unshift($citizenshipOptions, $citizenshipCurrent);
+                            }
+                            foreach ($citizenshipOptions as $opt):
+                            ?>
+                                <option value="<?= $e($opt) ?>" <?= ($citizenshipCurrent === $opt) ? 'selected' : '' ?>>
+                                    <?= $e($opt) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="religion">Religion*</label>
+                        <input
+                            type="text"
+                            id="religion"
+                            name="religion"
+                            class="ais-ccs-control"
+                            value="<?= $e((string) ($student['religion'] ?? '')) ?>"
+                        >
+                    </div>
+                </div>
+
+                <!-- Current Address (Editable) -->
+                <h2 class="ais-ccs-section-heading">Current Address</h2>
+                <div class="ais-ccs-grid-address">
+<div>
+    <label class="ais-ccs-label" for="region">Region*</label>
+    <select id="region" name="region" class="ais-ccs-control" required>
+        <option value="Region III (Central Luzon)" selected>
+            Region III (Central Luzon)
+        </option>
+    </select>
 </div>
 
+                    <div>
+                        <label class="ais-ccs-label" for="province">Province*</label>
+                        <select id="province" name="province" class="ais-ccs-control" required data-current="<?= $e($provinceCurrent) ?>">
+    <option value="">-- Select Province --</option>
+</select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="city">City/Municipality*</label>
+                        <select id="city" name="city" class="ais-ccs-control" required data-current="<?= $e($cityCurrent) ?>">
+    <option value="">-- Select City/Municipality --</option>
+</select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="barangay">Barangay*</label>
+                        <select id="barangay" name="barangay" class="ais-ccs-control" required data-current="<?= $e($barangayCurrent) ?>">
+    <option value="">-- Select Barangay --</option>
+</select>
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="house_lot_no">House No/Lot No/Street*</label>
+                        <input
+                            type="text"
+                            id="house_lot_no"
+                            name="house_lot_no"
+                            class="ais-ccs-control"
+                            value="<?= $e((string) ($student['house_lot_no'] ?? '')) ?>"
+                            required
+                        >
+                    </div>
+
+                    <div>
+                        <label class="ais-ccs-label" for="zip_code">Zip Code*</label>
+                        <input
+                            type="text"
+                            id="zip_code"
+                            name="zip_code"
+                            class="ais-ccs-control"
+                            value="<?= $e((string) ($student['zip_code'] ?? '')) ?>"
+                            required
+                        >
+                    </div>
+                </div>
+
+                <!-- Profile Picture Upload (Editable) -->
+                <h2 class="ais-ccs-section-heading">Profile Picture</h2>
+                <div class="ais-ccs-grid-2">
+                    <div>
+                        <label class="ais-ccs-label" for="profile_picture">Upload New Picture (JPG, PNG, WEBP, max 2MB)</label>
+                        <input
+                            type="file"
+                            id="profile_picture"
+                            name="profile_picture"
+                            class="ais-ccs-control"
+                            accept=".jpg,.jpeg,.png,.webp"
+                        >
+                    </div>
+                </div>
+
+                <div style="margin-top: 22px; display: flex; gap: 10px;">
+                    <button type="submit" class="ais-ccs-submit-btn">Save Profile Changes</button>
+                </div>
+            </form>
+        </div>
+    <?php endif; ?>
+</section>
+
+
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+(function () {
+    'use strict';
 
-    const PSGC_API = 'https://psgc.cloud/api/v2';
-    const REGION_CODE = '0300000000';
-
-    const form = document.getElementById('studentProfileForm');
+    const endpoint = '/AIS/student-portal/profile/address-options';
 
     const provinceSelect = document.getElementById('province');
     const citySelect = document.getElementById('city');
     const barangaySelect = document.getElementById('barangay');
 
-    const savedProvince = <?= json_encode((string) $province) ?>;
-    const savedCity = <?= json_encode((string) $city) ?>;
-    const savedBarangay = <?= json_encode((string) $barangay) ?>;
-
-    function sortAlphabetically(items) {
-        return items.sort(function (a, b) {
-            return String(a.name).localeCompare(
-                String(b.name),
-                'en',
-                { sensitivity: 'base' }
-            );
-        });
+    if (!provinceSelect || !citySelect || !barangaySelect) {
+        return;
     }
 
-    function setOptions(selectElement, items, placeholder, selectedValue = '') {
+    const savedProvince = provinceSelect.dataset.current || '';
+    const savedCity = citySelect.dataset.current || '';
+    const savedBarangay = barangaySelect.dataset.current || '';
 
-        selectElement.innerHTML = '';
+    let cityRequest = 0;
+    let barangayRequest = 0;
 
-        const placeholderOption = document.createElement('option');
-        placeholderOption.value = '';
-        placeholderOption.textContent = placeholder;
+    function normalize(value) {
+        return String(value || '').trim().toLowerCase();
+    }
 
-        selectElement.appendChild(placeholderOption);
+    function setOptions(select, items, placeholder, selectedValue = '') {
+        select.innerHTML = '';
 
-        sortAlphabetically(items);
+        const first = document.createElement('option');
+        first.value = '';
+        first.textContent = placeholder;
+        select.appendChild(first);
+
+        let matchedValue = '';
 
         items.forEach(function (item) {
-
             const option = document.createElement('option');
+            option.value = item;
+            option.textContent = item;
+            select.appendChild(option);
 
-            option.value = item.name;
-            option.textContent = item.name;
-            option.dataset.code = item.code;
-
-            if (item.name === selectedValue) {
-                option.selected = true;
+            if (normalize(item) === normalize(selectedValue)) {
+                matchedValue = item;
             }
-
-            selectElement.appendChild(option);
         });
+
+        select.value = matchedValue;
+        select.disabled = false;
     }
 
-    async function fetchPsgc(endpoint) {
+    function resetSelect(select, placeholder) {
+        select.innerHTML = '';
 
-        const response = await fetch(PSGC_API + endpoint, {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = placeholder;
+
+        select.appendChild(option);
+        select.value = '';
+        select.disabled = true;
+    }
+
+    async function fetchOptions(params) {
+        const url = new URL(endpoint, window.location.origin);
+
+        Object.keys(params).forEach(function (key) {
+            url.searchParams.set(key, params[key]);
+        });
+
+        const response = await fetch(url.toString(), {
             method: 'GET',
+            credentials: 'same-origin',
             headers: {
                 'Accept': 'application/json'
-            }
+            },
+            cache: 'no-store'
         });
 
         if (!response.ok) {
-            throw new Error('Unable to retrieve address information.');
+            throw new Error('Address request failed: HTTP ' + response.status);
         }
 
         const result = await response.json();
 
         if (!result || !Array.isArray(result.data)) {
-            throw new Error('Invalid address information received.');
+            throw new Error('Invalid address API response.');
         }
 
         return result.data;
     }
 
-    async function loadProvinces() {
+    async function loadBarangays(province, city, selected = '') {
+        const requestId = ++barangayRequest;
 
-        provinceSelect.disabled = true;
+        resetSelect(barangaySelect, 'Loading barangays...');
 
-        provinceSelect.innerHTML =
-            '<option value="">Loading provinces...</option>';
+        if (!province || !city) {
+            resetSelect(barangaySelect, '-- Select Barangay --');
+            return;
+        }
 
         try {
+            const items = await fetchOptions({
+                type: 'barangays',
+                province: province,
+                city: city
+            });
 
-            const provinces = await fetchPsgc(
-                '/regions/' + REGION_CODE + '/provinces'
+            if (requestId !== barangayRequest) return;
+
+            setOptions(
+                barangaySelect,
+                items,
+                '-- Select Barangay --',
+                selected
             );
+        } catch (error) {
+            if (requestId !== barangayRequest) return;
+
+            resetSelect(barangaySelect, 'Unable to load barangays');
+            console.error('Barangay loading error:', error);
+        }
+    }
+
+    async function loadCities(province, selected = '', selectedBarangay = '') {
+        const requestId = ++cityRequest;
+
+        ++barangayRequest;
+
+        resetSelect(citySelect, 'Loading cities/municipalities...');
+        resetSelect(barangaySelect, '-- Select Barangay --');
+
+        if (!province) {
+            resetSelect(citySelect, '-- Select City/Municipality --');
+            return;
+        }
+
+        try {
+            const items = await fetchOptions({
+                type: 'cities',
+                province: province
+            });
+
+            if (requestId !== cityRequest) return;
+
+            setOptions(
+                citySelect,
+                items,
+                '-- Select City/Municipality --',
+                selected
+            );
+
+            if (citySelect.value) {
+                await loadBarangays(
+                    province,
+                    citySelect.value,
+                    selectedBarangay
+                );
+            }
+        } catch (error) {
+            if (requestId !== cityRequest) return;
+
+            resetSelect(citySelect, 'Unable to load cities');
+            console.error('City loading error:', error);
+        }
+    }
+
+    async function initializeAddress() {
+        resetSelect(provinceSelect, '-- Select Province --');
+        resetSelect(citySelect, '-- Select City/Municipality --');
+        resetSelect(barangaySelect, '-- Select Barangay --');
+
+        try {
+            const provinces = await fetchOptions({
+                type: 'provinces'
+            });
 
             setOptions(
                 provinceSelect,
                 provinces,
-                'Select Province',
+                '-- Select Province --',
                 savedProvince
             );
 
-            provinceSelect.disabled = false;
-
-            if (savedProvince !== '') {
-
-                const selectedProvince = provinces.find(function (item) {
-                    return item.name === savedProvince;
-                });
-
-                if (selectedProvince) {
-                    await loadCities(selectedProvince.code, savedCity);
-                }
+            if (provinceSelect.value) {
+                await loadCities(
+                    provinceSelect.value,
+                    savedCity,
+                    savedBarangay
+                );
             }
-
         } catch (error) {
-
-            provinceSelect.innerHTML =
-                '<option value="">Unable to load provinces</option>';
-
-            console.error(error);
+            resetSelect(provinceSelect, 'Unable to load provinces');
+            console.error('Province loading error:', error);
         }
     }
 
-    async function loadCities(provinceCode, selectedCity = '') {
+    provinceSelect.addEventListener('change', function () {
+        ++cityRequest;
+        ++barangayRequest;
 
-        citySelect.disabled = true;
-        barangaySelect.disabled = true;
+        resetSelect(citySelect, '-- Select City/Municipality --');
+        resetSelect(barangaySelect, '-- Select Barangay --');
 
-        citySelect.innerHTML =
-            '<option value="">Loading cities...</option>';
-
-        barangaySelect.innerHTML =
-            '<option value="">Select City / Municipality First</option>';
-
-        try {
-
-            const cities = await fetchPsgc(
-                '/provinces/' + encodeURIComponent(provinceCode) +
-                '/cities-municipalities'
-            );
-
-            setOptions(
-                citySelect,
-                cities,
-                'Select City / Municipality',
-                selectedCity
-            );
-
-            citySelect.disabled = false;
-
-            if (selectedCity !== '') {
-
-                const selectedItem = cities.find(function (item) {
-                    return item.name === selectedCity;
-                });
-
-                if (selectedItem) {
-                    await loadBarangays(
-                        selectedItem.code,
-                        savedBarangay
-                    );
-                }
-            }
-
-        } catch (error) {
-
-            citySelect.innerHTML =
-                '<option value="">Unable to load cities</option>';
-
-            console.error(error);
-        }
-    }
-
-    async function loadBarangays(cityCode, selectedBarangay = '') {
-
-        barangaySelect.disabled = true;
-
-        barangaySelect.innerHTML =
-            '<option value="">Loading barangays...</option>';
-
-        try {
-
-            const barangays = await fetchPsgc(
-                '/cities-municipalities/' + encodeURIComponent(cityCode) +
-                '/barangays'
-            );
-
-            setOptions(
-                barangaySelect,
-                barangays,
-                'Select Barangay',
-                selectedBarangay
-            );
-
-            barangaySelect.disabled = false;
-
-        } catch (error) {
-
-            barangaySelect.innerHTML =
-                '<option value="">Unable to load barangays</option>';
-
-            console.error(error);
-        }
-    }
-
-    provinceSelect.addEventListener('change', async function () {
-
-        const selectedOption =
-            provinceSelect.options[provinceSelect.selectedIndex];
-
-        const provinceCode = selectedOption.dataset.code || '';
-
-        citySelect.innerHTML =
-            '<option value="">Select Province First</option>';
-
-        barangaySelect.innerHTML =
-            '<option value="">Select City / Municipality First</option>';
-
-        citySelect.disabled = true;
-        barangaySelect.disabled = true;
-
-        if (provinceCode !== '') {
-            await loadCities(provinceCode);
+        if (provinceSelect.value) {
+            loadCities(provinceSelect.value);
         }
     });
 
-    citySelect.addEventListener('change', async function () {
+    citySelect.addEventListener('change', function () {
+        ++barangayRequest;
 
-        const selectedOption =
-            citySelect.options[citySelect.selectedIndex];
+        resetSelect(barangaySelect, '-- Select Barangay --');
 
-        const cityCode = selectedOption.dataset.code || '';
-
-        barangaySelect.innerHTML =
-            '<option value="">Select City / Municipality First</option>';
-
-        barangaySelect.disabled = true;
-
-        if (cityCode !== '') {
-            await loadBarangays(cityCode);
+        if (provinceSelect.value && citySelect.value) {
+            loadBarangays(provinceSelect.value, citySelect.value);
         }
     });
 
-    // REQUIRED FIELD VALIDATION
-
-    const validationBox = document.getElementById(
-        'clientValidationMessage'
-    );
-
-    const missingList = document.getElementById(
-        'clientMissingFields'
-    );
-
-    const requiredFields = [
-        { id: 'birth_date', label: 'Date of Birth' },
-        { id: 'email', label: 'Email Address' },
-        { id: 'contact_number', label: 'Contact Number' },
-        { id: 'sex_at_birth', label: 'Sex at Birth' },
-        { id: 'birth_place', label: 'Place of Birth' },
-        { id: 'civil_status', label: 'Civil Status' },
-        { id: 'citizenship', label: 'Citizenship' },
-        { id: 'province', label: 'Province' },
-        { id: 'city', label: 'City / Municipality' },
-        { id: 'barangay', label: 'Barangay' },
-        { id: 'house_lot_no', label: 'House No. / Lot No. / Street' },
-        { id: 'zip_code', label: 'ZIP Code' }
-    ];
-
-    function clearFieldErrors() {
-
-        requiredFields.forEach(function (field) {
-
-            const element = document.getElementById(field.id);
-
-            if (!element) {
-                return;
-            }
-
-            element.classList.remove('field-error');
-            element.removeAttribute('aria-invalid');
-
-            const errorText = element.parentElement.querySelector(
-                '.field-error-text'
-            );
-
-            if (errorText) {
-                errorText.classList.remove('visible');
-            }
-        });
-    }
-
-    function markFieldError(field) {
-
-        const element = document.getElementById(field.id);
-
-        if (!element) {
-            return;
-        }
-
-        element.classList.add('field-error');
-        element.setAttribute('aria-invalid', 'true');
-
-        const errorText = element.parentElement.querySelector(
-            '.field-error-text'
-        );
-
-        if (errorText) {
-            errorText.classList.add('visible');
-        }
-    }
-
-    form.addEventListener('submit', function (event) {
-
-        clearFieldErrors();
-
-        validationBox.style.display = 'none';
-        missingList.innerHTML = '';
-
-        const missingFields = [];
-
-        requiredFields.forEach(function (field) {
-
-            const element = document.getElementById(field.id);
-
-            if (!element || element.disabled) {
-
-                missingFields.push(field);
-                markFieldError(field);
-
-                return;
-            }
-
-            if (String(element.value).trim() === '') {
-
-                missingFields.push(field);
-                markFieldError(field);
-            }
-        });
-
-        if (missingFields.length > 0) {
-
-            event.preventDefault();
-
-            missingFields.forEach(function (field) {
-
-                const listItem = document.createElement('li');
-
-                listItem.textContent = field.label;
-
-                missingList.appendChild(listItem);
-            });
-
-            validationBox.style.display = 'block';
-
-            validationBox.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center'
-            });
-
-            const firstMissing = document.getElementById(
-                missingFields[0].id
-            );
-
-            if (firstMissing && !firstMissing.disabled) {
-                firstMissing.focus();
-            }
-
-            return;
-        }
-
-        const emailInput = document.getElementById('email');
-
-        if (!emailInput.checkValidity()) {
-
-            event.preventDefault();
-
-            emailInput.classList.add('field-error');
-            emailInput.setAttribute('aria-invalid', 'true');
-
-            validationBox.style.display = 'block';
-            missingList.innerHTML = '';
-
-            const item = document.createElement('li');
-
-            item.textContent = 'Please enter a valid Email Address.';
-
-            missingList.appendChild(item);
-
-            validationBox.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center'
-            });
-
-            emailInput.focus();
-        }
-    });
-
-    requiredFields.forEach(function (field) {
-
-        const element = document.getElementById(field.id);
-
-        if (!element) {
-            return;
-        }
-
-        element.addEventListener('input', clearFieldErrors);
-        element.addEventListener('change', clearFieldErrors);
-    });
-
-    // PROFILE PICTURE PREVIEW
-
-    const pictureInput = document.getElementById('profile_picture');
-
-    const picturePreview = document.getElementById(
-        'profilePicturePreview'
-    );
-
-    const picturePlaceholder = document.getElementById(
-        'profilePicturePlaceholder'
-    );
-
-    pictureInput.addEventListener('change', function () {
-
-        const file = this.files && this.files[0];
-
-        if (!file) {
-            return;
-        }
-
-        const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp'
-        ];
-
-        if (!allowedTypes.includes(file.type)) {
-
-            alert('Please select a JPG, PNG, or WEBP image.');
-
-            this.value = '';
-
-            return;
-        }
-
-        if (file.size > 2 * 1024 * 1024) {
-
-            alert('Profile picture must not exceed 2MB.');
-
-            this.value = '';
-
-            return;
-        }
-
-        const reader = new window.FileReader();
-
-        reader.onload = function (event) {
-
-            picturePreview.src = event.target.result;
-            picturePreview.style.display = 'block';
-
-            if (picturePlaceholder) {
-                picturePlaceholder.style.display = 'none';
-            }
-        };
-
-        reader.readAsDataURL(file);
-    });
-
-    // RESET FORM AND RELOAD ADDRESS OPTIONS
-
-    document.getElementById('resetProfileButton')
-        .addEventListener('click', function () {
-
-            setTimeout(function () {
-
-                clearFieldErrors();
-
-                validationBox.style.display = 'none';
-                missingList.innerHTML = '';
-
-                if (picturePlaceholder) {
-                    picturePlaceholder.style.display = 'flex';
-                }
-
-                picturePreview.src = <?= json_encode($pictureUrl) ?>;
-
-                <?php if ($pictureUrl !== ''): ?>
-                    picturePreview.style.display = 'block';
-                <?php else: ?>
-                    picturePreview.style.display = 'none';
-                <?php endif; ?>
-
-                loadProvinces();
-
-            }, 0);
-        });
-
-    // LOAD ADDRESS DROPDOWNS
-
-    loadProvinces();
-
-});
+    initializeAddress();
+})();
 </script>
+

@@ -1,3 +1,4 @@
+
 <?php
 
 class ApplicantDocumentReviewController extends \BaseController
@@ -73,6 +74,222 @@ class ApplicantDocumentReviewController extends \BaseController
         }
 
         return $_SESSION['applicant_document_review_csrf_token'];
+    }
+
+    /**
+     * Notify the applicant after successful application approval.
+     *
+     * Notification errors must not interrupt the approval process.
+     */
+    private function notifyApplicantOfApproval(
+        int $applicationId,
+        string $studentNumber,
+        string $institutionalEmail
+    ): void {
+        try {
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT ap.user_id
+                FROM applicant_applications aa
+                INNER JOIN applicant_profiles ap
+                    ON ap.applicant_id = aa.applicant_id
+                WHERE aa.application_id = ?
+                LIMIT 1
+            ");
+
+            $stmt->execute([$applicationId]);
+
+            $applicantUserId = (int) $stmt->fetchColumn();
+
+            if ($applicantUserId <= 0) {
+                throw new \RuntimeException(
+                    'Applicant user account could not be found.'
+                );
+            }
+
+            $notification = new \Notification();
+
+            $created = $notification->create(
+                $applicantUserId,
+                'Application Approved',
+                'Congratulations! Your application has been approved. '
+                . 'Your Student Number is ' . $studentNumber . '. '
+                . 'Your institutional email address is '
+                . $institutionalEmail . '. '
+                . 'Please check your Student Portal for the next steps.',
+                'application_approved'
+            );
+
+            if (!$created) {
+                error_log(
+                    'Application Approval Notification Error: '
+                    . 'Notification could not be saved for application ID '
+                    . $applicationId
+                );
+            }
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Application Approval Notification Error: '
+                . $e->getMessage()
+            );
+        }
+    }
+
+    /**
+     * Notify the applicant when an application is returned
+     * for correction.
+     *
+     * Notification errors must not interrupt the return process.
+     */
+    private function notifyApplicantOfCorrection(
+        int $applicationId,
+        string $remarks
+    ): void {
+        try {
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT ap.user_id
+                FROM applicant_applications aa
+                INNER JOIN applicant_profiles ap
+                    ON ap.applicant_id = aa.applicant_id
+                WHERE aa.application_id = ?
+                LIMIT 1
+            ");
+
+            $stmt->execute([$applicationId]);
+
+            $applicantUserId = (int) $stmt->fetchColumn();
+
+            if ($applicantUserId <= 0) {
+                throw new \RuntimeException(
+                    'Applicant user account could not be found.'
+                );
+            }
+
+            $notification = new \Notification();
+
+            $created = $notification->create(
+                $applicantUserId,
+                'Application Returned for Correction',
+                'Your application has been returned for correction. '
+                . 'Please review the following remarks from the reviewer: '
+                . $remarks
+                . ' Please log in to your Applicant Portal and complete '
+                . 'the required corrections before resubmitting your application.',
+                'application_returned_for_correction'
+            );
+
+            if (!$created) {
+                error_log(
+                    'Application Correction Notification Error: '
+                    . 'Notification could not be saved for application ID '
+                    . $applicationId
+                );
+            }
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Application Correction Notification Error: '
+                . $e->getMessage()
+            );
+        }
+    }
+
+    /**
+     * Notify the applicant after one of their documents
+     * has been successfully approved or rejected.
+     *
+     * Notification errors must not interrupt document review.
+     */
+    private function notifyApplicantOfDocumentReview(
+        int $applicationId,
+        string $documentType,
+        string $status,
+        string $remarks
+    ): void {
+        try {
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT ap.user_id
+                FROM applicant_applications aa
+                INNER JOIN applicant_profiles ap
+                    ON ap.applicant_id = aa.applicant_id
+                WHERE aa.application_id = ?
+                LIMIT 1
+            ");
+
+            $stmt->execute([$applicationId]);
+
+            $applicantUserId = (int) $stmt->fetchColumn();
+
+            if ($applicantUserId <= 0) {
+                throw new \RuntimeException(
+                    'Applicant user account could not be found.'
+                );
+            }
+
+            $documentLabel = ucwords(
+                str_replace('_', ' ', $documentType)
+            );
+
+            if ($status === 'approved') {
+                $title = 'Applicant Document Approved';
+
+                $message =
+                    'Your ' . $documentLabel
+                    . ' document has been approved by the reviewer.';
+
+                if ($remarks !== '') {
+                    $message .= ' Reviewer remarks: ' . $remarks;
+                }
+
+                $notificationType = 'applicant_document_approved';
+
+            } else {
+                $title = 'Applicant Document Rejected';
+
+                $message =
+                    'Your ' . $documentLabel
+                    . ' document has been rejected by the reviewer.';
+
+                if ($remarks !== '') {
+                    $message .= ' Reviewer remarks: ' . $remarks;
+                }
+
+                $message .=
+                    ' Please log in to your Applicant Portal, review the remarks, '
+                    . 'and upload the correct document.';
+
+                $notificationType = 'applicant_document_rejected';
+            }
+
+            $notification = new \Notification();
+
+            $created = $notification->create(
+                $applicantUserId,
+                $title,
+                $message,
+                $notificationType
+            );
+
+            if (!$created) {
+                error_log(
+                    'Applicant Document Review Notification Error: '
+                    . 'Notification could not be saved for document ID '
+                    . $applicationId
+                );
+            }
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Applicant Document Review Notification Error: '
+                . $e->getMessage()
+            );
+        }
     }
 
     /**
@@ -385,6 +602,14 @@ class ApplicantDocumentReviewController extends \BaseController
                 . ', Review Status: ' . strtoupper($status)
             );
 
+            // Automatically notify the applicant after successful review.
+            $this->notifyApplicantOfDocumentReview(
+                $applicationId,
+                $documentType,
+                $status,
+                $remarks
+            );
+
             $_SESSION['applicant_document_review_success'] =
                 'Document review has been saved successfully.';
 
@@ -504,6 +729,12 @@ class ApplicantDocumentReviewController extends \BaseController
             $_SESSION['applicant_document_review_success'] =
                 'Application returned to the applicant for correction.';
 
+            // Automatically notify the applicant after successful return.
+            $this->notifyApplicantOfCorrection(
+                (int) $applicationId,
+                $remarks
+            );
+
         } catch (RuntimeException $e) {
             $_SESSION['applicant_document_review_error'] =
                 $e->getMessage();
@@ -524,10 +755,12 @@ class ApplicantDocumentReviewController extends \BaseController
         exit;
     }
 
-    /**
-     * Approve the applicant's complete application,
-     * create the official student record, and report
-     * the automatic enrollment result.
+     /**
+     * Approve an applicant and convert the account
+     * into a Student account.
+     *
+     * Enrollment will be created later by the
+     * Academic Administrator after section assignment.
      */
     public function approveApplication(): void
     {
@@ -578,31 +811,32 @@ class ApplicantDocumentReviewController extends \BaseController
                 $reviewerUserId
             );
 
-            $studentNumber = $result['student_number'] ?? '';
+            $studentNumber =
+                (string) ($result['student_number'] ?? '');
+
             $institutionalEmail =
-                $result['institutional_email'] ?? '';
+                (string) ($result['institutional_email'] ?? '');
 
             if (!empty($result['already_approved'])) {
                 $_SESSION['applicant_document_review_success'] =
                     'This application was already approved. '
                     . 'Student Number: ' . $studentNumber
                     . '. Institutional Email: ' . $institutionalEmail
-                    . '. No duplicate student or enrollment record was created.';
+                    . '. The student is awaiting Academic Administrator '
+                    . 'section assignment. No duplicate student or enrollment '
+                    . 'record was created.';
 
             } else {
                 $auditDescription =
-                    'Approved application ID: ' . (int) $applicationId
-                    . ', Student Number: ' . (string) $studentNumber;
-
-                if (!empty($result['enrollment_created'])) {
-                    $auditDescription .=
-                        ', Enrollment ID: '
-                        . (int) ($result['enrollment_id'] ?? 0)
-                        . ', Enrollment Status: PENDING';
-                } else {
-                    $auditDescription .=
-                        ', Automatic Enrollment: Not Created';
-                }
+                    'Approved application ID: '
+                    . (int) $applicationId
+                    . ', Student Number: '
+                    . $studentNumber
+                    . ', Institutional Email: '
+                    . $institutionalEmail
+                    . ', Student account created, '
+                    . 'awaiting Academic Administrator section assignment. '
+                    . 'No enrollment created during approval.';
 
                 $this->recordApplicantDocumentAudit(
                     $reviewerUserId,
@@ -615,44 +849,23 @@ class ApplicantDocumentReviewController extends \BaseController
                     'Application approved successfully. '
                     . 'Student Number: ' . $studentNumber
                     . '. Institutional Email: ' . $institutionalEmail
-                    . '. The applicant account has been converted to a Student account. '
+                    . '. The applicant account has been converted '
+                    . 'to a Student account. '
                     . 'The institutional email address is generated in AIS, '
-                    . 'but the actual mailbox has not yet been activated.';
+                    . 'but the actual mailbox has not yet been activated. '
+                    . 'The student is now awaiting the Academic Administrator '
+                    . 'to assign the school year, semester, year level, '
+                    . 'and section. No enrollment has been created yet.';
 
-                if (!empty($result['enrollment_created'])) {
-                    $message .=
-                        ' Automatic pending enrollment created successfully.'
-                        . ' Enrollment ID: '
-                        . (int) $result['enrollment_id']
-                        . '. Section: '
-                        . htmlspecialchars(
-                            (string) $result['section_code'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        )
-                        . '. Academic Period: '
-                        . htmlspecialchars(
-                            (string) $result['semester_name'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        )
-                        . ' - '
-                        . htmlspecialchars(
-                            (string) $result['school_year'],
-                            ENT_QUOTES,
-                            'UTF-8'
-                        )
-                        . '. Enrollment Status: PENDING.'
-                        . ' Final enrollment approval is still required from the Registrar.';
+                $_SESSION['applicant_document_review_success'] =
+                    $message;
 
-                } else {
-                    $message .= ' ' . (
-                        $result['enrollment_notice']
-                        ?? 'No automatic enrollment was created. Manual Registrar action is required.'
-                    );
-                }
-
-                $_SESSION['applicant_document_review_success'] = $message;
+                // Notify the applicant after successful approval.
+                $this->notifyApplicantOfApproval(
+                    (int) $applicationId,
+                    $studentNumber,
+                    $institutionalEmail
+                );
             }
 
         } catch (RuntimeException $e) {

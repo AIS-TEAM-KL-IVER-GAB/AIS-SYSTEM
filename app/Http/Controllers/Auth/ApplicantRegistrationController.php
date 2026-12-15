@@ -30,14 +30,22 @@ class ApplicantRegistrationController extends \BaseController
             );
         }
     }
+
+    /**
+     * Handle applicant registration.
+     */
     public function register(): void
     {
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }
 
+        // Display registration form.
         if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-            if (empty($_SESSION['applicant_registration_token'])) {
+            if (
+                empty($_SESSION['applicant_registration_token']) ||
+                !is_string($_SESSION['applicant_registration_token'])
+            ) {
                 $_SESSION['applicant_registration_token'] =
                     bin2hex(random_bytes(32));
             }
@@ -50,6 +58,13 @@ class ApplicantRegistrationController extends \BaseController
             return;
         }
 
+        // Reject unsupported request methods.
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit('Method Not Allowed.');
+        }
+
+        // Validate CSRF token.
         $submittedToken = $_POST['csrf_token'] ?? '';
         $sessionToken = $_SESSION['applicant_registration_token'] ?? '';
 
@@ -69,12 +84,39 @@ class ApplicantRegistrationController extends \BaseController
             return;
         }
 
-        $firstName = trim($_POST['first_name'] ?? '');
-        $middleName = trim($_POST['middle_name'] ?? '');
-        $lastName = trim($_POST['last_name'] ?? '');
-        $email = strtolower(trim($_POST['email'] ?? ''));
+        // Collect form inputs.
+        $firstName = $_POST['first_name'] ?? '';
+        $middleName = $_POST['middle_name'] ?? '';
+        $lastName = $_POST['last_name'] ?? '';
+        $email = $_POST['email'] ?? '';
         $password = $_POST['password'] ?? '';
         $confirmPassword = $_POST['confirm_password'] ?? '';
+
+        // Validate input types.
+        if (
+            !is_string($firstName) ||
+            !is_string($middleName) ||
+            !is_string($lastName) ||
+            !is_string($email) ||
+            !is_string($password) ||
+            !is_string($confirmPassword)
+        ) {
+            http_response_code(400);
+
+            $this->view('auth/register', [
+                'title' => 'Applicant Registration - AIS',
+                'error' => 'Invalid registration information. Please try again.',
+                'csrfToken' => $sessionToken
+            ]);
+
+            return;
+        }
+
+        // Normalize text inputs.
+        $firstName = trim($firstName);
+        $middleName = trim($middleName);
+        $lastName = trim($lastName);
+        $email = strtolower(trim($email));
 
         $formData = [
             'first_name' => $firstName,
@@ -83,6 +125,7 @@ class ApplicantRegistrationController extends \BaseController
             'email' => $email
         ];
 
+        // Display validation errors safely.
         $showError = function (string $message) use ($formData): void {
             $this->view('auth/register', [
                 'title' => 'Applicant Registration - AIS',
@@ -92,6 +135,7 @@ class ApplicantRegistrationController extends \BaseController
             ]);
         };
 
+        // Required fields validation.
         if (
             $firstName === '' ||
             $lastName === '' ||
@@ -103,6 +147,7 @@ class ApplicantRegistrationController extends \BaseController
             return;
         }
 
+        // Name length validation.
         if (
             mb_strlen($firstName) > 100 ||
             mb_strlen($middleName) > 100 ||
@@ -112,17 +157,25 @@ class ApplicantRegistrationController extends \BaseController
             return;
         }
 
+        // Email length validation.
+        if (strlen($email) > 150) {
+            $showError('Email address must not exceed 150 characters.');
+            return;
+        }
+
+        // Email format validation.
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $showError('Please enter a valid email address.');
             return;
         }
 
-        // Applicant registration currently requires a personal Gmail address.
+        // Require personal Gmail address.
         if (substr(strrchr($email, '@') ?: '', 1) !== 'gmail.com') {
             $showError('Please use your personal Gmail address.');
             return;
         }
 
+        // Password validation.
         if (strlen($password) < 8) {
             $showError('Password must contain at least 8 characters.');
             return;
@@ -133,10 +186,12 @@ class ApplicantRegistrationController extends \BaseController
             return;
         }
 
+        $db = null;
+
         try {
             $db = \Database::connect();
 
-            // Confirm that Applicant role exists.
+            // Confirm Applicant role exists.
             $roleStmt = $db->prepare("
                 SELECT role_id
                 FROM roles
@@ -144,11 +199,13 @@ class ApplicantRegistrationController extends \BaseController
                 LIMIT 1
             ");
 
-            $roleStmt->execute([self::APPLICANT_ROLE_ID]);
+            $roleStmt->execute([
+                self::APPLICANT_ROLE_ID
+            ]);
 
             if (!$roleStmt->fetchColumn()) {
                 throw new RuntimeException(
-                    'Applicant role is not configured. Please contact the administrator.'
+                    'Applicant role is not configured.'
                 );
             }
 
@@ -167,27 +224,36 @@ class ApplicantRegistrationController extends \BaseController
                 return;
             }
 
-            // Generate a unique username from the Gmail address.
+            // Generate unique username.
             $emailName = strstr($email, '@', true);
+
             $baseUsername = preg_replace(
                 '/[^a-z0-9_]/',
                 '',
                 strtolower($emailName)
             );
 
-            $baseUsername = substr($baseUsername ?: 'applicant', 0, 85);
+            $baseUsername = substr(
+                $baseUsername ?: 'applicant',
+                0,
+                85
+            );
 
             $username = $baseUsername . '_' . bin2hex(random_bytes(4));
 
+            // Secure password hash.
             $hashedPassword = password_hash(
                 $password,
                 PASSWORD_DEFAULT
             );
 
             if ($hashedPassword === false) {
-                throw new RuntimeException('Unable to secure the password.');
+                throw new RuntimeException(
+                    'Unable to secure the password.'
+                );
             }
 
+            // Begin database transaction.
             $db->beginTransaction();
 
             // Create Applicant user account.
@@ -210,7 +276,7 @@ class ApplicantRegistrationController extends \BaseController
 
             $userId = (int) $db->lastInsertId();
 
-            // Create the corresponding Applicant profile.
+            // Create corresponding Applicant profile.
             $profileStmt = $db->prepare("
                 INSERT INTO applicant_profiles (
                     user_id,
@@ -227,39 +293,48 @@ class ApplicantRegistrationController extends \BaseController
                 $lastName
             ]);
 
+            // Commit registration.
             $db->commit();
 
+            // Record registration audit.
             $this->recordApplicantRegistrationAudit(
                 $userId,
                 $username
             );
 
-            // Rotate registration token after successful registration.
+            // Remove registration token after success.
             unset($_SESSION['applicant_registration_token']);
 
             header('Location: /AIS/login?registered=1');
             exit;
 
         } catch (PDOException $e) {
-            if (isset($db) && $db->inTransaction()) {
+            if ($db instanceof PDO && $db->inTransaction()) {
                 $db->rollBack();
             }
 
-            error_log('Applicant registration error: ' . $e->getMessage());
-
-            $showError(
-                'Unable to complete registration. Please check your information and try again.'
+            error_log(
+                'Applicant registration database error: '
+                . $e->getMessage()
             );
 
-        } catch (Throwable $e) {
-            if (isset($db) && $db->inTransaction()) {
+            $showError(
+                'Unable to complete registration. Please try again later.'
+            );
+
+        } catch (\Throwable $e) {
+            if ($db instanceof PDO && $db->inTransaction()) {
                 $db->rollBack();
             }
 
-            error_log('Applicant registration error: ' . $e->getMessage());
+            error_log(
+                'Applicant registration system error: '
+                . $e->getMessage()
+            );
 
-            $showError($e->getMessage());
+            $showError(
+                'Unable to complete registration. Please try again later.'
+            );
         }
     }
 }
-

@@ -31,6 +31,97 @@ class StudentDocument
      */
     public function create(array $data): int
     {
+        $enrollmentId = filter_var(
+            $data['enrollment_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        $documentType = $data['document_type'] ?? null;
+        $originalFilename = $data['original_filename'] ?? null;
+        $storedFilename = $data['stored_filename'] ?? null;
+        $mimeType = $data['mime_type'] ?? null;
+
+        $fileSize = filter_var(
+            $data['file_size'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => [
+                'min_range' => 1,
+                'max_range' => 5 * 1024 * 1024
+            ]]
+        );
+
+        if ($enrollmentId === false) {
+            throw new RuntimeException('Invalid enrollment ID.');
+        }
+
+        if (
+            !is_string($documentType) ||
+            !in_array(
+                $documentType,
+                self::REQUIRED_DOCUMENTS,
+                true
+            )
+        ) {
+            throw new RuntimeException('Invalid document type.');
+        }
+
+        if (
+            !is_string($originalFilename) ||
+            trim($originalFilename) === '' ||
+            strlen($originalFilename) > 255 ||
+            basename($originalFilename) !== $originalFilename ||
+            preg_match('/[\x00-\x1F\x7F]/', $originalFilename)
+        ) {
+            throw new RuntimeException('Invalid original filename.');
+        }
+
+        if (
+            !is_string($storedFilename) ||
+            !preg_match(
+                '/\A[a-f0-9]{32}\.(pdf|jpg|jpeg|png)\z/',
+                $storedFilename
+            )
+        ) {
+            throw new RuntimeException('Invalid stored filename.');
+        }
+
+        $allowedMimes = [
+            'application/pdf' => ['pdf'],
+            'image/jpeg' => ['jpg', 'jpeg'],
+            'image/png' => ['png'],
+        ];
+
+        if (
+            !is_string($mimeType) ||
+            !isset($allowedMimes[$mimeType])
+        ) {
+            throw new RuntimeException('Invalid document MIME type.');
+        }
+
+        $extension = strtolower(
+            pathinfo($storedFilename, PATHINFO_EXTENSION)
+        );
+
+        if (!in_array($extension, $allowedMimes[$mimeType], true)) {
+            throw new RuntimeException(
+                'Document MIME type and extension do not match.'
+            );
+        }
+
+        if (
+            $documentType === 'id_picture' &&
+            !in_array($mimeType, ['image/jpeg', 'image/png'], true)
+        ) {
+            throw new RuntimeException(
+                'The ID picture must be a JPG or PNG image.'
+            );
+        }
+
+        if ($fileSize === false) {
+            throw new RuntimeException('Invalid document file size.');
+        }
+
         $sql = "
             INSERT INTO student_documents (
                 enrollment_id,
@@ -54,12 +145,12 @@ class StudentDocument
         $stmt = $this->db->prepare($sql);
 
         $stmt->execute([
-            ':enrollment_id' => $data['enrollment_id'],
-            ':document_type' => $data['document_type'],
-            ':original_filename' => $data['original_filename'],
-            ':stored_filename' => $data['stored_filename'],
-            ':mime_type' => $data['mime_type'],
-            ':file_size' => $data['file_size'],
+            ':enrollment_id' => $enrollmentId,
+            ':document_type' => $documentType,
+            ':original_filename' => $originalFilename,
+            ':stored_filename' => $storedFilename,
+            ':mime_type' => $mimeType,
+            ':file_size' => $fileSize,
         ]);
 
         return (int) $this->db->lastInsertId();
@@ -70,6 +161,10 @@ class StudentDocument
      */
     public function getLatestDocuments(int $enrollmentId): array
     {
+        if ($enrollmentId <= 0) {
+            return [];
+        }
+
         $sql = "
             SELECT sd.*
             FROM student_documents sd
@@ -99,6 +194,10 @@ class StudentDocument
      */
     public function getDocumentHistory(int $enrollmentId): array
     {
+        if ($enrollmentId <= 0) {
+            return [];
+        }
+
         $sql = "
             SELECT
                 sd.*,
@@ -128,13 +227,14 @@ class StudentDocument
 
     /**
      * Get latest applicant document for each document type.
-     *
-     * Applicant documents are stored separately from
-     * student enrollment documents.
      */
     public function getLatestApplicantDocuments(
         int $applicationId
     ): array {
+        if ($applicationId <= 0) {
+            return [];
+        }
+
         $sql = "
             SELECT ad.*
             FROM applicant_documents ad
@@ -165,6 +265,10 @@ class StudentDocument
     public function getApplicantDocumentHistory(
         int $applicationId
     ): array {
+        if ($applicationId <= 0) {
+            return [];
+        }
+
         $sql = "
             SELECT
                 ad.*,
@@ -197,12 +301,14 @@ class StudentDocument
 
     /**
      * Check whether all five latest student uploads are approved.
-     *
-     * This method is retained for the legacy enrollment workflow.
      */
     public function hasAllRequiredDocumentsApproved(
         int $enrollmentId
     ): bool {
+        if ($enrollmentId <= 0) {
+            return false;
+        }
+
         $documents = $this->getLatestDocuments($enrollmentId);
 
         $latestStatuses = [];
@@ -223,6 +329,8 @@ class StudentDocument
 
     /**
      * Review a student enrollment document.
+     *
+     * Only the latest pending upload can be reviewed.
      */
     public function review(
         int $documentId,
@@ -230,11 +338,25 @@ class StudentDocument
         string $status,
         ?string $remarks = null
     ): bool {
+        if ($documentId <= 0) {
+            throw new RuntimeException('Invalid document ID.');
+        }
+
+        if ($reviewerUserId <= 0) {
+            throw new RuntimeException('Invalid reviewer ID.');
+        }
+
         if (!in_array($status, ['approved', 'rejected'], true)) {
-            return false;
+            throw new RuntimeException('Invalid document review status.');
         }
 
         $remarks = trim((string) $remarks);
+
+        if (mb_strlen($remarks) > 2000) {
+            throw new RuntimeException(
+                'Remarks must not exceed 2000 characters.'
+            );
+        }
 
         if ($status === 'rejected' && $remarks === '') {
             throw new RuntimeException(
@@ -245,11 +367,13 @@ class StudentDocument
         try {
             $this->db->beginTransaction();
 
+            // Lock the document record.
             $stmt = $this->db->prepare("
                 SELECT
                     document_id,
                     enrollment_id,
-                    document_type
+                    document_type,
+                    document_status
                 FROM student_documents
                 WHERE document_id = ?
                 LIMIT 1
@@ -264,6 +388,14 @@ class StudentDocument
                 throw new RuntimeException('Document not found.');
             }
 
+            // Only pending documents can be reviewed.
+            if ($document['document_status'] !== 'pending') {
+                throw new RuntimeException(
+                    'This document has already been reviewed.'
+                );
+            }
+
+            // Verify that this is the latest uploaded version.
             $latestStmt = $this->db->prepare("
                 SELECT MAX(document_id)
                 FROM student_documents
@@ -284,10 +416,12 @@ class StudentDocument
                 );
             }
 
+            // Update only a document that is still pending.
             $update = $this->db->prepare("
                 UPDATE student_documents
                 SET document_status = ?
                 WHERE document_id = ?
+                  AND document_status = 'pending'
             ");
 
             $update->execute([
@@ -295,6 +429,13 @@ class StudentDocument
                 $documentId,
             ]);
 
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException(
+                    'The document could not be reviewed. Please refresh and try again.'
+                );
+            }
+
+            // Record review history in the same transaction.
             $insert = $this->db->prepare("
                 INSERT INTO document_reviews (
                     document_id,
@@ -331,6 +472,10 @@ class StudentDocument
         int $documentId,
         int $userId
     ): array|false {
+        if ($documentId <= 0 || $userId <= 0) {
+            return false;
+        }
+
         $sql = "
             SELECT
                 sd.*,
@@ -422,6 +567,10 @@ class StudentDocument
      */
     public function find(int $documentId): array|false
     {
+        if ($documentId <= 0) {
+            return false;
+        }
+
         $stmt = $this->db->prepare("
             SELECT *
             FROM student_documents

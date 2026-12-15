@@ -5,6 +5,9 @@
  * AIS Application Bootstrap
  */
 
+// Set application timezone.
+date_default_timezone_set('Asia/Manila');
+
 // Project root directory.
 if (!defined('BASE_PATH')) {
     define('BASE_PATH', dirname(__DIR__));
@@ -15,8 +18,40 @@ if (!defined('APP_PATH')) {
 }
 
 /**
+ * Session security configuration.
+ *
+ * Local development:
+ * HTTP cookie_secure = 0
+ *
+ * Production:
+ * Set AIS_ENV=production and use HTTPS.
+ */
+if (!defined('AIS_SESSION_IDLE_TIMEOUT')) {
+    define('AIS_SESSION_IDLE_TIMEOUT', 1800);
+}
+
+if (!defined('AIS_SESSION_ABSOLUTE_TIMEOUT')) {
+    define('AIS_SESSION_ABSOLUTE_TIMEOUT', 28800);
+}
+
+if (session_status() === PHP_SESSION_NONE) {
+
+    $isProduction = getenv('AIS_ENV') === 'production';
+
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    ini_set('session.cookie_httponly', '1');
+
+    ini_set(
+        'session.cookie_secure',
+        $isProduction ? '1' : '0'
+    );
+
+    ini_set('session.cookie_samesite', 'Lax');
+}
+
+/**
  * Load Composer dependencies when available.
- * This also supports packages such as Dompdf.
  */
 $composerAutoload = BASE_PATH . '/vendor/autoload.php';
 
@@ -26,12 +61,6 @@ if (is_file($composerAutoload)) {
 
 /**
  * AIS class autoloader.
- *
- * Automatically searches:
- * - app/Http/Controllers/
- * - app/Http/Middleware/
- * - app/Models/
- * - app/Support/
  */
 $autoloadDirectories = [
     APP_PATH . '/Http/Controllers',
@@ -65,7 +94,6 @@ foreach ($autoloadDirectories as $directory) {
             continue;
         }
 
-        // Use the PHP filename as the global class name.
         $className = $file->getBasename('.php');
 
         $classMap[$className] = $file->getPathname();
@@ -78,7 +106,6 @@ foreach ($autoloadDirectories as $directory) {
 spl_autoload_register(
     function (string $class) use ($classMap): void {
 
-        // This autoloader handles global AIS classes.
         $class = ltrim($class, '\\');
 
         if (str_contains($class, '\\')) {

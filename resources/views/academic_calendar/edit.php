@@ -1,135 +1,249 @@
-
 <?php
-/**
- * Academic Calendar Edit Form
- *
- * @var array $event
- * @var array $schoolYears
- */
+/** @var string|null $title */
+/** @var array $event */
+/** @var array $schoolYears */
+/** @var array $errors */
+
+$e = fn($s) => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
+
+$event = $event ?? [];
+$schoolYears = $schoolYears ?? [];
+$errors = $errors ?? [];
+
+$eventId = (int) ($event['event_id'] ?? 0);
+$selectedSchoolYearId = (int) ($event['school_year_id'] ?? 0);
+$eventTitle = trim((string) ($event['event_title'] ?? ''));
+$description = (string) ($event['description'] ?? '');
+$selectedEventType = trim((string) ($event['event_type'] ?? ''));
+$startDate = trim((string) ($event['start_date'] ?? ''));
+$endDate = trim((string) ($event['end_date'] ?? ''));
+$currentStatus = strtolower(trim((string) ($event['status'] ?? 'active')));
+if (!in_array($currentStatus, ['active', 'inactive'], true)) {
+    $currentStatus = 'active';
+}
+
+$eventTypes = [
+    'Enrollment',
+    'Classes',
+    'Examination',
+    'Holiday',
+    'School Activity',
+    'Deadline',
+    'Other',
+];
 ?>
 
-<h2>Edit Academic Event</h2>
+<section class="ais-page" aria-labelledby="edit-event-heading">
 
-<form action="/AIS/academic-calendar/update?id=<?= (int) $event['event_id'] ?>" method="POST">
+    <header class="page-header">
+        <div>
+            <a href="/AIS/academic-calendar" class="back-link">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 12H5M12 19l-7-7 7-7"/>
+                </svg>
+                <span>Back to Academic Calendar</span>
+            </a>
+            <span class="page-eyebrow">ACADEMIC OPERATIONS</span>
+            <h1 id="edit-event-heading"><?= $e($title ?? 'Edit Academic Event') ?></h1>
+            <p>Update event classification, school year, schedule dates, and status.</p>
+        </div>
+    </header>
 
-    <div>
-        <label for="school_year_id">School Year:</label>
-        <select name="school_year_id" id="school_year_id" required>
-            <option value="">Select School Year</option>
+    <?php if (!empty($errors)): ?>
+        <div class="alert alert-danger" role="alert">
+            <strong>Please review and fix the following errors:</strong>
+            <ul>
+                <?php foreach ($errors as $error): ?>
+                    <li><?= $e($error) ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    <?php endif; ?>
 
-            <?php foreach ($schoolYears as $schoolYear): ?>
-                <option
-                    value="<?= (int) $schoolYear['school_year_id'] ?>"
-                    <?= (int) $event['school_year_id'] === (int) $schoolYear['school_year_id'] ? 'selected' : '' ?>
-                >
-                    <?= htmlspecialchars($schoolYear['school_year']) ?>
-                </option>
-            <?php endforeach; ?>
+    <form
+        action="/AIS/academic-calendar/update?id=<?= $eventId ?>"
+        method="POST"
+        class="ais-form-card"
+        novalidate
+    >
 
-        </select>
-    </div>
-
-    <br>
-
-    <div>
-        <label for="event_title">Event Title:</label>
         <input
-            type="text"
-            name="event_title"
-            id="event_title"
-            maxlength="150"
-            value="<?= htmlspecialchars($event['event_title']) ?>"
-            required
+            type="hidden"
+            name="csrf_token"
+            value="<?= $e(\Csrf::token()) ?>"
         >
-    </div>
 
-    <br>
+        <div class="form-section">
+            <div class="section-heading">
+                <span class="section-step">01</span>
+                <div>
+                    <h2>Event Identity &amp; Classification</h2>
+                    <p>Set the academic term, event title, category type, and active status.</p>
+                </div>
+            </div>
 
-    <div>
-        <label for="description">Description:</label>
-        <textarea
-            name="description"
-            id="description"
-            rows="4"
-        ><?= htmlspecialchars($event['description'] ?? '') ?></textarea>
-    </div>
+            <div class="form-grid form-grid-2">
+                <div class="form-group">
+                    <label for="school_year_id">
+                        School Year <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                        name="school_year_id"
+                        id="school_year_id"
+                        class="<?= isset($errors['school_year_id']) ? 'is-invalid' : '' ?>"
+                        required
+                    >
+                        <option value="">Select School Year</option>
+                        <?php foreach ($schoolYears as $schoolYear): ?>
+                            <?php $syId = (int) ($schoolYear['school_year_id'] ?? 0); ?>
+                            <option
+                                value="<?= $syId ?>"
+                                <?= $selectedSchoolYearId === $syId ? 'selected' : '' ?>
+                            >
+                                <?= $e($schoolYear['school_year'] ?? '') ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <span class="form-help">Academic year for this calendar entry.</span>
+                    <?php if (isset($errors['school_year_id'])): ?>
+                        <span class="form-error"><?= $e($errors['school_year_id']) ?></span>
+                    <?php endif; ?>
+                </div>
 
-    <br>
+                <div class="form-group">
+                    <label for="event_title">
+                        Event Title <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                        type="text"
+                        name="event_title"
+                        id="event_title"
+                        class="<?= isset($errors['event_title']) ? 'is-invalid' : '' ?>"
+                        maxlength="150"
+                        value="<?= $e($eventTitle) ?>"
+                        required
+                    >
+                    <span class="form-help">Clear title shown on the academic calendar (max 150 characters).</span>
+                    <?php if (isset($errors['event_title'])): ?>
+                        <span class="form-error"><?= $e($errors['event_title']) ?></span>
+                    <?php endif; ?>
+                </div>
+            </div>
 
-    <div>
-        <label for="event_type">Event Type:</label>
-        <select name="event_type" id="event_type" required>
-            <?php
-            $eventTypes = [
-                'Enrollment',
-                'Classes',
-                'Examination',
-                'Holiday',
-                'School Activity',
-                'Deadline',
-                'Other'
-            ];
-            ?>
+            <div class="form-grid form-grid-2">
+                <div class="form-group">
+                    <label for="event_type">
+                        Event Type <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                        name="event_type"
+                        id="event_type"
+                        class="<?= isset($errors['event_type']) ? 'is-invalid' : '' ?>"
+                        required
+                    >
+                        <option value="">Select Event Type</option>
+                        <?php foreach ($eventTypes as $type): ?>
+                            <option
+                                value="<?= $e($type) ?>"
+                                <?= $selectedEventType === $type ? 'selected' : '' ?>
+                            >
+                                <?= $e($type) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <span class="form-help">Category such as Enrollment, Examination, or Holiday.</span>
+                    <?php if (isset($errors['event_type'])): ?>
+                        <span class="form-error"><?= $e($errors['event_type']) ?></span>
+                    <?php endif; ?>
+                </div>
 
-            <option value="">Select Event Type</option>
+                <div class="form-group">
+                    <label for="status">
+                        Status <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                        name="status"
+                        id="status"
+                        class="<?= isset($errors['status']) ? 'is-invalid' : '' ?>"
+                        required
+                    >
+                        <option value="active" <?= $currentStatus === 'active' ? 'selected' : '' ?>>Active</option>
+                        <option value="inactive" <?= $currentStatus === 'inactive' ? 'selected' : '' ?>>Inactive</option>
+                    </select>
+                    <span class="form-help">Inactive events remain saved without appearing as active.</span>
+                    <?php if (isset($errors['status'])): ?>
+                        <span class="form-error"><?= $e($errors['status']) ?></span>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
 
-            <?php foreach ($eventTypes as $type): ?>
-                <option
-                    value="<?= htmlspecialchars($type) ?>"
-                    <?= $event['event_type'] === $type ? 'selected' : '' ?>
-                >
-                    <?= htmlspecialchars($type) ?>
-                </option>
-            <?php endforeach; ?>
+        <div class="form-section">
+            <div class="section-heading">
+                <span class="section-step">02</span>
+                <div>
+                    <h2>Dates &amp; Description</h2>
+                    <p>Specify start and end dates along with optional notes.</p>
+                </div>
+            </div>
 
-        </select>
-    </div>
+            <div class="form-grid form-grid-2">
+                <div class="form-group">
+                    <label for="start_date">
+                        Start Date <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                        type="date"
+                        name="start_date"
+                        id="start_date"
+                        class="<?= isset($errors['start_date']) ? 'is-invalid' : '' ?>"
+                        value="<?= $e($startDate) ?>"
+                        required
+                    >
+                    <?php if (isset($errors['start_date'])): ?>
+                        <span class="form-error"><?= $e($errors['start_date']) ?></span>
+                    <?php endif; ?>
+                </div>
 
-    <br>
+                <div class="form-group">
+                    <label for="end_date">
+                        End Date <span class="req" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                        type="date"
+                        name="end_date"
+                        id="end_date"
+                        class="<?= isset($errors['end_date']) ? 'is-invalid' : '' ?>"
+                        value="<?= $e($endDate) ?>"
+                        required
+                    >
+                    <?php if (isset($errors['end_date'])): ?>
+                        <span class="form-error"><?= $e($errors['end_date']) ?></span>
+                    <?php endif; ?>
+                </div>
+            </div>
 
-    <div>
-        <label for="start_date">Start Date:</label>
-        <input
-            type="date"
-            name="start_date"
-            id="start_date"
-            value="<?= htmlspecialchars($event['start_date']) ?>"
-            required
-        >
-    </div>
+            <div class="form-group" style="margin-top: 16px;">
+                <label for="description">Description</label>
+                <textarea
+                    name="description"
+                    id="description"
+                    rows="4"
+                    maxlength="1000"
+                    class="<?= isset($errors['description']) ? 'is-invalid' : '' ?>"
+                ><?= $e($description) ?></textarea>
+                <span class="form-help">Optional details, instructions, or venue notes.</span>
+                <?php if (isset($errors['description'])): ?>
+                    <span class="form-error"><?= $e($errors['description']) ?></span>
+                <?php endif; ?>
+            </div>
+        </div>
 
-    <br>
+        <div class="form-footer">
+            <a href="/AIS/academic-calendar" class="btn-secondary">Cancel</a>
+            <button type="submit" class="btn-primary">Update Event</button>
+        </div>
 
-    <div>
-        <label for="end_date">End Date:</label>
-        <input
-            type="date"
-            name="end_date"
-            id="end_date"
-            value="<?= htmlspecialchars($event['end_date']) ?>"
-            required
-        >
-    </div>
+    </form>
 
-    <br>
-
-    <div>
-        <label for="status">Status:</label>
-        <select name="status" id="status" required>
-            <option value="active" <?= $event['status'] === 'active' ? 'selected' : '' ?>>
-                Active
-            </option>
-
-            <option value="inactive" <?= $event['status'] === 'inactive' ? 'selected' : '' ?>>
-                Inactive
-            </option>
-        </select>
-    </div>
-
-    <br>
-
-    <button type="submit">Update Event</button>
-
-    <a href="/AIS/academic-calendar">Cancel</a>
-
-</form>
+</section>

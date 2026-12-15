@@ -10,6 +10,193 @@ class EnrollmentController extends \BaseController
         $this->enrollment = new \Enrollment();
     }
 
+    // ==================================================
+    // PRIVATE INPUT HELPERS
+    // ==================================================
+
+    private function isPostRequest(): bool
+    {
+        return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+    }
+
+    private function validateCsrf(): bool
+    {
+        $token = $_POST['csrf_token'] ?? null;
+
+        return is_string($token) && \Csrf::validate($token);
+    }
+
+    private function parsePositiveInteger($value): int
+    {
+        if (
+            !is_int($value) &&
+            !(is_string($value) && preg_match('/\A[0-9]+\z/', $value))
+        ) {
+            return 0;
+        }
+
+        $normalized = ltrim((string) $value, '0');
+
+        if ($normalized === '') {
+            return 0;
+        }
+
+        $validated = filter_var(
+            $normalized,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        return $validated === false ? 0 : (int) $validated;
+    }
+
+    private function postInt(string $key): int
+    {
+        return $this->parsePositiveInteger(
+            $_POST[$key] ?? null
+        );
+    }
+
+    private function cleanSubjectIds(array $subjects): array
+    {
+        if (empty($subjects)) {
+            return [];
+        }
+
+        $clean = [];
+
+        foreach ($subjects as $subjectId) {
+            $id = $this->parsePositiveInteger($subjectId);
+
+            if ($id <= 0) {
+                return [];
+            }
+
+            $clean[] = $id;
+        }
+
+        return array_values(array_unique($clean));
+    }
+
+    private function showValidationError(string $message): void
+    {
+        http_response_code(422);
+
+        echo '<h3>Enrollment Request Not Allowed</h3>';
+        echo '<p>' . htmlspecialchars(
+            $message,
+            ENT_QUOTES,
+            'UTF-8'
+        ) . '</p>';
+        echo '<p><a href="/AIS/enrollments">Back to Enrollments</a></p>';
+    }
+
+    // ==================================================
+    // NOTIFICATION HELPER
+    // ==================================================
+
+    /**
+     * Send an enrollment notification to the student.
+     *
+     * Notification errors are logged but do not interrupt
+     * the enrollment process.
+     */
+    private function notifyStudentEnrollment(
+        int $studentId,
+        string $status,
+        int $enrollmentId = 0
+    ): void {
+        try {
+            if ($studentId <= 0) {
+                return;
+            }
+
+            $db = \Database::connect();
+
+            $stmt = $db->prepare("
+                SELECT user_id
+                FROM students
+                WHERE student_id = ?
+                LIMIT 1
+            ");
+
+            $stmt->execute([$studentId]);
+
+            $userId = (int) $stmt->fetchColumn();
+
+            if ($userId <= 0) {
+                error_log(
+                    'Enrollment notification skipped: student account not found. Student ID: ' .
+                    $studentId
+                );
+                return;
+            }
+
+            $title = '';
+            $message = '';
+            $type = '';
+
+            switch ($status) {
+                case 'submitted':
+                    $title = 'Enrollment Submitted';
+                    $message = 'Your enrollment request has been submitted successfully and is now pending review.';
+                    $type = 'enrollment_submitted';
+                    break;
+
+                case 'approved':
+                    $title = 'Enrollment Approved';
+                    $message = 'Your enrollment request has been approved. You may now check your enrollment details in the Student Portal.';
+                    $type = 'enrollment_approved';
+                    break;
+
+                case 'rejected':
+                    $title = 'Enrollment Rejected';
+                    $message = 'Your enrollment request has been rejected. Please contact the Registrar for more information.';
+                    $type = 'enrollment_rejected';
+                    break;
+
+                case 'cancelled':
+                    $title = 'Enrollment Cancelled';
+                    $message = 'Your enrollment record has been cancelled. Please contact the Registrar if you need assistance.';
+                    $type = 'enrollment_cancelled';
+                    break;
+
+                default:
+                    return;
+            }
+
+            if ($enrollmentId > 0) {
+                $message .= ' Enrollment Reference: #' . $enrollmentId . '.';
+            }
+
+            $notification = new \Notification();
+
+            $created = $notification->create(
+                $userId,
+                $title,
+                $message,
+                $type
+            );
+
+            if (!$created) {
+                error_log(
+                    'Failed to create enrollment notification. Student ID: ' .
+                    $studentId
+                );
+            }
+
+        } catch (\Throwable $e) {
+            error_log(
+                'Enrollment notification error: ' .
+                $e->getMessage()
+            );
+        }
+    }
+
+    // ==================================================
+    // ENROLLMENT LIST
+    // ==================================================
+
     public function index(): void
     {
         $enrollments = $this->enrollment->getAll();
@@ -19,6 +206,10 @@ class EnrollmentController extends \BaseController
         ]);
     }
 
+    // ==================================================
+    // CREATE FORM
+    // ==================================================
+
     public function create(): void
     {
         $students = $this->enrollment->getStudents();
@@ -26,24 +217,39 @@ class EnrollmentController extends \BaseController
         $semesters = $this->enrollment->getSemesters();
         $subjects = $this->enrollment->getSubjects();
 
+        $curriculumModel = new \Curriculum();
+        $curriculum = $curriculumModel->getAll();
+
         $this->view('enrollments/create', [
             'students' => $students,
             'sections' => $sections,
             'semesters' => $semesters,
-            'subjects' => $subjects
+            'subjects' => $subjects,
+            'curriculum' => $curriculum
         ]);
     }
 
+    // ==================================================
+    // STORE ENROLLMENT
+    // ==================================================
+
     public function store(): void
     {
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            header('Location: /AIS/enrollments');
-            exit;
+        if (!$this->isPostRequest()) {
+            http_response_code(405);
+            return;
         }
 
-        $studentId = (int) ($_POST['student_id'] ?? 0);
-        $sectionId = (int) ($_POST['section_id'] ?? 0);
-        $semesterId = (int) ($_POST['semester_id'] ?? 0);
+        if (!$this->validateCsrf()) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
+        $studentId = $this->postInt('student_id');
+        $sectionId = $this->postInt('section_id');
+        $semesterId = $this->postInt('semester_id');
+
         $subjects = $_POST['subjects'] ?? [];
 
         if (
@@ -53,65 +259,18 @@ class EnrollmentController extends \BaseController
             !is_array($subjects) ||
             empty($subjects)
         ) {
-            echo "Please complete all required enrollment fields.";
+            $this->showValidationError(
+                'Please complete all required enrollment fields.'
+            );
             return;
         }
 
-        if (!$this->enrollment->sectionMatchesSemester($sectionId, $semesterId)) {
-            echo "
-                <h3>Invalid Section and Semester</h3>
-                <p>
-                    The selected section does not belong to the selected semester.
-                    Please select the correct section and semester.
-                </p>
-                <a href='/AIS/enrollments/create'>Go Back</a>
-            ";
-            return;
-        }
-
-        if (!$this->enrollment->studentProgramMatchesSection($studentId, $sectionId)) {
-            echo "
-                <h3>Program Mismatch</h3>
-                <p>
-                    The selected section does not belong to the student's program.
-                    Please select a section under the correct program.
-                </p>
-                <a href='/AIS/enrollments/create'>Go Back</a>
-            ";
-            return;
-        }
-
-        if ($this->enrollment->hasExistingEnrollment($studentId, $semesterId)) {
-            echo "
-                <h3>Duplicate Enrollment</h3>
-                <p>
-                    This student already has a pending or approved
-                    enrollment for this semester.
-                </p>
-                <a href='/AIS/enrollments/create'>Go Back</a>
-            ";
-            return;
-        }
-
-        if ($this->enrollment->isSectionFull($sectionId)) {
-            echo "
-                <h3>Section Full</h3>
-                <p>
-                    The selected section has reached its maximum capacity.
-                    Please select another section.
-                </p>
-                <a href='/AIS/enrollments/create'>Go Back</a>
-            ";
-            return;
-        }
-
-        $cleanSubjects = array_values(array_unique(array_filter(
-            array_map('intval', $subjects),
-            fn($subjectId) => $subjectId > 0
-        )));
+        $cleanSubjects = $this->cleanSubjectIds($subjects);
 
         if (empty($cleanSubjects)) {
-            echo "Please select at least one valid subject.";
+            $this->showValidationError(
+                'One or more selected subjects are invalid.'
+            );
             return;
         }
 
@@ -124,28 +283,62 @@ class EnrollmentController extends \BaseController
         ];
 
         try {
-            if ($this->enrollment->create($data)) {
-                $this->recordEnrollmentAudit(
-                    'CREATE',
-                    "Created enrollment | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " . count($cleanSubjects)
+            if (!$this->enrollment->create($data)) {
+                $this->showValidationError(
+                    'Failed to create enrollment.'
                 );
-
-                header('Location: /AIS/enrollments');
-                exit;
+                return;
             }
 
-            echo "Failed to create enrollment.";
+            // Notify the student after successful enrollment creation.
+            $this->notifyStudentEnrollment(
+                $studentId,
+                'submitted'
+            );
+
+            \Csrf::rotate();
+
+            $this->recordEnrollmentAudit(
+                'CREATE',
+                "Created enrollment | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " .
+                count($cleanSubjects)
+            );
+
+            header('Location: /AIS/enrollments');
+            exit;
+
+        } catch (RuntimeException $e) {
+            $this->showValidationError($e->getMessage());
 
         } catch (PDOException $e) {
-            error_log($e->getMessage());
+            error_log(
+                'Enrollment creation database error: ' .
+                $e->getMessage()
+            );
+
             http_response_code(500);
-            echo "Unable to save enrollment. Please check the selected records.";
+            echo 'Unable to save enrollment. Please try again later.';
+
+        } catch (Throwable $e) {
+            error_log(
+                'Enrollment creation error: ' .
+                $e->getMessage()
+            );
+
+            http_response_code(500);
+            echo 'An unexpected error occurred while creating enrollment.';
         }
     }
 
+    // ==================================================
+    // SHOW ENROLLMENT
+    // ==================================================
+
     public function show(): void
     {
-        $id = (int) ($_GET['id'] ?? 0);
+        $id = $this->parsePositiveInteger(
+            $_GET['id'] ?? null
+        );
 
         if ($id <= 0) {
             header('Location: /AIS/enrollments');
@@ -156,7 +349,7 @@ class EnrollmentController extends \BaseController
 
         if (!$enrollment) {
             http_response_code(404);
-            echo "Enrollment not found.";
+            echo 'Enrollment not found.';
             return;
         }
 
@@ -168,14 +361,24 @@ class EnrollmentController extends \BaseController
         ]);
     }
 
+    // ==================================================
+    // UPDATE ENROLLMENT STATUS
+    // ==================================================
+
     public function updateStatus(): void
     {
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            header('Location: /AIS/enrollments');
-            exit;
+        if (!$this->isPostRequest()) {
+            http_response_code(405);
+            return;
         }
 
-        $id = (int) ($_POST['enrollment_id'] ?? 0);
+        if (!$this->validateCsrf()) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
+        $id = $this->postInt('enrollment_id');
         $status = $_POST['enrollment_status'] ?? '';
 
         $allowedStatuses = [
@@ -184,15 +387,35 @@ class EnrollmentController extends \BaseController
             'cancelled'
         ];
 
-        if ($id <= 0 || !in_array($status, $allowedStatuses, true)) {
-            header('Location: /AIS/enrollments');
-            exit;
+        if (
+            $id <= 0 ||
+            !is_string($status) ||
+            !in_array($status, $allowedStatuses, true)
+        ) {
+            $this->showValidationError(
+                'Invalid enrollment information.'
+            );
+            return;
         }
 
         try {
             $existingEnrollment = $this->enrollment->find($id);
 
-            $updated = $this->enrollment->updateStatus($id, $status);
+            if (!$existingEnrollment) {
+                http_response_code(404);
+                echo 'Enrollment not found.';
+                return;
+            }
+
+            $oldStatus =
+                $existingEnrollment['enrollment_status'] ?? 'unknown';
+
+            $studentId = (int) ($existingEnrollment['student_id'] ?? 0);
+
+            $updated = $this->enrollment->updateStatus(
+                $id,
+                $status
+            );
 
             if (!$updated) {
                 throw new RuntimeException(
@@ -200,40 +423,57 @@ class EnrollmentController extends \BaseController
                 );
             }
 
-            $oldStatus = $existingEnrollment['enrollment_status'] ?? 'unknown';
+            // Notify the student only after a successful status update.
+            $this->notifyStudentEnrollment(
+                $studentId,
+                $status,
+                $id
+            );
+
+            \Csrf::rotate();
 
             $this->recordEnrollmentAudit(
                 'UPDATE',
                 "Updated enrollment status | Enrollment ID: {$id} | From: {$oldStatus} | To: {$status}"
             );
 
-            header('Location: /AIS/enrollments/show?id=' . $id);
+            header(
+                'Location: /AIS/enrollments/show?id=' . $id
+            );
             exit;
 
         } catch (RuntimeException $e) {
-            http_response_code(422);
-
-            echo '<h3>Enrollment Approval Not Allowed</h3>';
-            echo '<p>' . htmlspecialchars(
-                $e->getMessage(),
-                ENT_QUOTES,
-                'UTF-8'
-            ) . '</p>';
-            echo '<p><a href="/AIS/enrollments/show?id=' .
-                $id .
-                '">Back to Enrollment</a></p>';
+            $this->showValidationError($e->getMessage());
 
         } catch (PDOException $e) {
-            error_log($e->getMessage());
+            error_log(
+                'Enrollment status database error: ' .
+                $e->getMessage()
+            );
 
             http_response_code(500);
             echo 'A database error occurred while updating enrollment status.';
+
+        } catch (Throwable $e) {
+            error_log(
+                'Enrollment status update error: ' .
+                $e->getMessage()
+            );
+
+            http_response_code(500);
+            echo 'An unexpected error occurred while updating enrollment status.';
         }
     }
 
+    // ==================================================
+    // EDIT FORM
+    // ==================================================
+
     public function edit(): void
     {
-        $id = (int) ($_GET['id'] ?? 0);
+        $id = $this->parsePositiveInteger(
+            $_GET['id'] ?? null
+        );
 
         if ($id <= 0) {
             header('Location: /AIS/enrollments');
@@ -242,9 +482,18 @@ class EnrollmentController extends \BaseController
 
         $enrollment = $this->enrollment->find($id);
 
-        if (!$enrollment || $enrollment['enrollment_status'] !== 'pending') {
+        if (
+            !$enrollment ||
+            $enrollment['enrollment_status'] !== 'pending'
+        ) {
             http_response_code(403);
-            echo "Only pending enrollments can be edited.";
+            echo 'Only pending enrollments can be edited.';
+            return;
+        }
+
+        if (!empty($enrollment['source_application_id'])) {
+            http_response_code(403);
+            echo 'Applicant-generated enrollments cannot be edited manually.';
             return;
         }
 
@@ -253,7 +502,11 @@ class EnrollmentController extends \BaseController
         $semesters = $this->enrollment->getSemesters();
         $subjects = $this->enrollment->getSubjects();
 
-        $selectedSubjects = $this->enrollment->getEnrollmentSubjectIds($id);
+        $selectedSubjects =
+            $this->enrollment->getEnrollmentSubjectIds($id);
+
+        $curriculumModel = new \Curriculum();
+        $curriculum = $curriculumModel->getAll();
 
         $this->view('enrollments/edit', [
             'enrollment' => $enrollment,
@@ -261,21 +514,33 @@ class EnrollmentController extends \BaseController
             'sections' => $sections,
             'semesters' => $semesters,
             'subjects' => $subjects,
-            'selectedSubjects' => $selectedSubjects
+            'selectedSubjects' => $selectedSubjects,
+            'curriculum' => $curriculum
         ]);
     }
 
+    // ==================================================
+    // UPDATE ENROLLMENT
+    // ==================================================
+
     public function update(): void
     {
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            header('Location: /AIS/enrollments');
-            exit;
+        if (!$this->isPostRequest()) {
+            http_response_code(405);
+            return;
         }
 
-        $id = (int) ($_POST['enrollment_id'] ?? 0);
-        $studentId = (int) ($_POST['student_id'] ?? 0);
-        $sectionId = (int) ($_POST['section_id'] ?? 0);
-        $semesterId = (int) ($_POST['semester_id'] ?? 0);
+        if (!$this->validateCsrf()) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
+        $id = $this->postInt('enrollment_id');
+        $studentId = $this->postInt('student_id');
+        $sectionId = $this->postInt('section_id');
+        $semesterId = $this->postInt('semester_id');
+
         $subjects = $_POST['subjects'] ?? [];
 
         if (
@@ -286,81 +551,87 @@ class EnrollmentController extends \BaseController
             !is_array($subjects) ||
             empty($subjects)
         ) {
-            echo "Please complete all required enrollment fields.";
+            $this->showValidationError(
+                'Please complete all required enrollment fields.'
+            );
             return;
         }
 
-        $enrollment = $this->enrollment->find($id);
-
-        if (!$enrollment || $enrollment['enrollment_status'] !== 'pending') {
-            http_response_code(403);
-            echo "Only pending enrollments can be edited.";
-            return;
-        }
-
-        if (!$this->enrollment->sectionMatchesSemester($sectionId, $semesterId)) {
-            echo "The selected section does not belong to the selected semester.";
-            return;
-        }
-
-        if (!$this->enrollment->studentProgramMatchesSection($studentId, $sectionId)) {
-            echo "The selected section does not belong to the student's program.";
-            return;
-        }
-
-        if ($this->enrollment->hasOtherEnrollment($id, $studentId, $semesterId)) {
-            echo "This student already has a pending or approved enrollment for this semester.";
-            return;
-        }
-
-        if ($this->enrollment->isSectionFull($sectionId, $id)) {
-            echo "
-                <h3>Section Full</h3>
-                <p>
-                    The selected section has reached its maximum capacity.
-                    Please select another section.
-                </p>
-                <a href='/AIS/enrollments/edit?id={$id}'>Go Back</a>
-            ";
-            return;
-        }
-
-        $cleanSubjects = array_values(array_unique(array_filter(
-            array_map('intval', $subjects),
-            fn($subjectId) => $subjectId > 0
-        )));
+        $cleanSubjects = $this->cleanSubjectIds($subjects);
 
         if (empty($cleanSubjects)) {
-            echo "Please select at least one valid subject.";
+            $this->showValidationError(
+                'One or more selected subjects are invalid.'
+            );
             return;
         }
 
-        $data = [
-            'student_id' => $studentId,
-            'section_id' => $sectionId,
-            'semester_id' => $semesterId,
-            'subjects' => $cleanSubjects
-        ];
-
         try {
-            if ($this->enrollment->update($id, $data)) {
-                $this->recordEnrollmentAudit(
-                    'UPDATE',
-                    "Updated enrollment #{$id} | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " . count($cleanSubjects)
-                );
+            $existingEnrollment = $this->enrollment->find($id);
 
-                header('Location: /AIS/enrollments/show?id=' . $id);
-                exit;
+            if (
+                !$existingEnrollment ||
+                $existingEnrollment['enrollment_status'] !== 'pending' ||
+                !empty($existingEnrollment['source_application_id'])
+            ) {
+                http_response_code(403);
+                echo 'This enrollment cannot be edited.';
+                return;
             }
 
-            echo "Unable to update enrollment.";
+            $data = [
+                'student_id' => $studentId,
+                'section_id' => $sectionId,
+                'semester_id' => $semesterId,
+                'subjects' => $cleanSubjects
+            ];
+
+            if (!$this->enrollment->update($id, $data)) {
+                $this->showValidationError(
+                    'Unable to update enrollment.'
+                );
+                return;
+            }
+
+            \Csrf::rotate();
+
+            $this->recordEnrollmentAudit(
+                'UPDATE',
+                "Updated enrollment #{$id} | Student ID: {$studentId} | Section ID: {$sectionId} | Semester ID: {$semesterId} | Subjects: " .
+                count($cleanSubjects)
+            );
+
+            header(
+                'Location: /AIS/enrollments/show?id=' . $id
+            );
+            exit;
+
+        } catch (RuntimeException $e) {
+            $this->showValidationError($e->getMessage());
 
         } catch (PDOException $e) {
-            error_log($e->getMessage());
+            error_log(
+                'Enrollment update database error: ' .
+                $e->getMessage()
+            );
+
             http_response_code(500);
-            echo "Unable to update enrollment.";
+            echo 'Unable to update enrollment. Please try again later.';
+
+        } catch (Throwable $e) {
+            error_log(
+                'Enrollment update error: ' .
+                $e->getMessage()
+            );
+
+            http_response_code(500);
+            echo 'An unexpected error occurred while updating enrollment.';
         }
     }
+
+    // ==================================================
+    // AUDIT LOGGING
+    // ==================================================
 
     private function recordEnrollmentAudit(
         string $action,
@@ -385,7 +656,8 @@ class EnrollmentController extends \BaseController
 
         } catch (Throwable $auditError) {
             error_log(
-                'Enrollment audit error: ' . $auditError->getMessage()
+                'Enrollment audit error: ' .
+                $auditError->getMessage()
             );
         }
     }

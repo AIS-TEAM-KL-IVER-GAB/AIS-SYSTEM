@@ -1,13 +1,76 @@
-
 <?php
 
 class ClassSchedule
 {
+    private const WEEKDAYS = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+    ];
+
+    private const DAY_ALIAS_MAP = [
+        'm'         => 'Monday',
+        'mon'       => 'Monday',
+        'monday'    => 'Monday',
+        't'         => 'Tuesday',
+        'tue'       => 'Tuesday',
+        'tues'      => 'Tuesday',
+        'tuesday'   => 'Tuesday',
+        'w'         => 'Wednesday',
+        'wed'       => 'Wednesday',
+        'wednesday' => 'Wednesday',
+        'th'        => 'Thursday',
+        'thu'       => 'Thursday',
+        'thur'      => 'Thursday',
+        'thurs'     => 'Thursday',
+        'thursday'  => 'Thursday',
+        'f'         => 'Friday',
+        'fri'       => 'Friday',
+        'friday'    => 'Friday',
+        'sat'       => 'Saturday',
+        'saturday'  => 'Saturday',
+        'sun'       => 'Sunday',
+        'sunday'    => 'Sunday',
+    ];
+
     private PDO $db;
 
     public function __construct()
     {
         $this->db = \Database::connect();
+    }
+
+    private function normalizeDays(array $days): array
+    {
+        $normalized = [];
+
+        foreach ($days as $day) {
+            $key = strtolower(trim((string) $day));
+            if ($key === '') {
+                continue;
+            }
+            $canonical = self::DAY_ALIAS_MAP[$key] ?? null;
+            if ($canonical !== null) {
+                $normalized[$canonical] = true;
+            }
+        }
+
+        if (empty($normalized)) {
+            return [];
+        }
+
+        $ordered = [];
+        foreach (self::WEEKDAYS as $weekday) {
+            if (isset($normalized[$weekday])) {
+                $ordered[] = $weekday;
+            }
+        }
+
+        return $ordered;
     }
 
     // ==========================================
@@ -18,7 +81,14 @@ class ClassSchedule
     {
         $sql = "
             SELECT
-                cs.*,
+                cs.schedule_id,
+                cs.section_id,
+                cs.subject_id,
+                cs.faculty_id,
+                cs.room,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
                 sec.section_code,
                 sub.subject_code,
                 sub.subject_name,
@@ -59,7 +129,14 @@ class ClassSchedule
     {
         $sql = "
             SELECT
-                cs.*,
+                cs.schedule_id,
+                cs.section_id,
+                cs.subject_id,
+                cs.faculty_id,
+                cs.room,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
                 sec.section_code,
                 sub.subject_code,
                 sub.subject_name,
@@ -149,7 +226,15 @@ class ClassSchedule
     public function find(int $id): ?array
     {
         $stmt = $this->db->prepare("
-            SELECT *
+            SELECT
+                schedule_id,
+                section_id,
+                subject_id,
+                faculty_id,
+                room,
+                day_of_week,
+                start_time,
+                end_time
             FROM class_schedules
             WHERE schedule_id = ?
             LIMIT 1
@@ -174,8 +259,13 @@ class ClassSchedule
         ");
 
         $dayStmt->execute([$id]);
+        $days = $dayStmt->fetchAll(PDO::FETCH_COLUMN);
 
-        $result['days'] = $dayStmt->fetchAll(PDO::FETCH_COLUMN);
+        if (empty($days) && !empty($result['day_of_week'])) {
+            $days = $this->normalizeDays([$result['day_of_week']]);
+        }
+
+        $result['days'] = $days;
 
         return $result;
     }
@@ -193,12 +283,13 @@ class ClassSchedule
         string $endTime,
         int $excludeId = 0
     ): bool {
-        $days = array_values(array_unique($days));
+        $days = $this->normalizeDays($days);
 
         if (empty($days)) {
             return false;
         }
 
+        $cleanRoom = strtolower(trim($room));
         $placeholders = implode(',', array_fill(0, count($days), '?'));
 
         $sql = "
@@ -214,9 +305,9 @@ class ClassSchedule
                 cs.section_id = ?
                 OR cs.faculty_id = ?
                 OR (
-                    cs.room IS NOT NULL
-                    AND cs.room <> ''
-                    AND cs.room = ?
+                    ? <> ''
+                    AND cs.room IS NOT NULL
+                    AND LOWER(TRIM(cs.room)) = ?
                 )
             )
         ";
@@ -231,7 +322,8 @@ class ClassSchedule
                 $startTime,
                 $sectionId,
                 $facultyId,
-                $room
+                $cleanRoom,
+                $cleanRoom,
             ]
         ));
 
@@ -244,11 +336,13 @@ class ClassSchedule
 
     public function create(array $data): bool
     {
-        $days = array_values(array_unique($data['days'] ?? []));
+        $days = $this->normalizeDays($data['days'] ?? []);
 
         if (empty($days)) {
             return false;
         }
+
+        $room = trim((string) ($data['room'] ?? ''));
 
         try {
             $this->db->beginTransaction();
@@ -266,13 +360,13 @@ class ClassSchedule
             ");
 
             $stmt->execute([
-                $data['section_id'],
-                $data['subject_id'],
-                $data['faculty_id'],
-                $data['room'] ?: null,
+                (int) $data['section_id'],
+                (int) $data['subject_id'],
+                (int) $data['faculty_id'],
+                $room !== '' ? $room : null,
                 $days[0],
                 $data['start_time'],
-                $data['end_time']
+                $data['end_time'],
             ]);
 
             $scheduleId = (int) $this->db->lastInsertId();
@@ -291,8 +385,7 @@ class ClassSchedule
             $this->db->commit();
 
             return true;
-
-        } catch (PDOException $e) {
+        } catch (\PDOException $e) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
@@ -307,11 +400,13 @@ class ClassSchedule
 
     public function update(int $id, array $data): bool
     {
-        $days = array_values(array_unique($data['days'] ?? []));
+        $days = $this->normalizeDays($data['days'] ?? []);
 
         if (empty($days)) {
             return false;
         }
+
+        $room = trim((string) ($data['room'] ?? ''));
 
         try {
             $this->db->beginTransaction();
@@ -330,14 +425,14 @@ class ClassSchedule
             ");
 
             $stmt->execute([
-                $data['section_id'],
-                $data['subject_id'],
-                $data['faculty_id'],
-                $data['room'] ?: null,
+                (int) $data['section_id'],
+                (int) $data['subject_id'],
+                (int) $data['faculty_id'],
+                $room !== '' ? $room : null,
                 $days[0],
                 $data['start_time'],
                 $data['end_time'],
-                $id
+                $id,
             ]);
 
             $deleteDays = $this->db->prepare("
@@ -361,8 +456,7 @@ class ClassSchedule
             $this->db->commit();
 
             return true;
-
-        } catch (PDOException $e) {
+        } catch (\PDOException $e) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
@@ -377,12 +471,31 @@ class ClassSchedule
 
     public function delete(int $id): bool
     {
-        $stmt = $this->db->prepare("
-            DELETE FROM class_schedules
-            WHERE schedule_id = ?
-        ");
+        try {
+            $this->db->beginTransaction();
 
-        return $stmt->execute([$id]);
+            $deleteDays = $this->db->prepare("
+                DELETE FROM class_schedule_days
+                WHERE schedule_id = ?
+            ");
+            $deleteDays->execute([$id]);
+
+            $stmt = $this->db->prepare("
+                DELETE FROM class_schedules
+                WHERE schedule_id = ?
+            ");
+            $stmt->execute([$id]);
+
+            $this->db->commit();
+
+            return true;
+        } catch (\PDOException $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+
+            throw $e;
+        }
     }
 
     // ==========================================

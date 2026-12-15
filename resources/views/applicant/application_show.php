@@ -38,6 +38,24 @@ $csrfToken = $csrfToken ?? '';
 $success = $success ?? '';
 $error = $error ?? '';
 
+$historyData = isset($history) && is_array($history)
+    ? $history
+    : [];
+
+// Display the actual submission date when available.
+// Never invent a submission date for existing demo records.
+$submittedAt = trim(
+    (string) ($application['submitted_at'] ?? '')
+);
+
+if ($submittedAt !== '') {
+    $submittedAtLabel = $submittedAt;
+} elseif ($status === 'draft') {
+    $submittedAtLabel = 'Not yet submitted';
+} else {
+    $submittedAtLabel = 'Submission Date Not Recorded';
+}
+
 ?>
 
 <style>
@@ -139,6 +157,114 @@ $error = $error ?? '';
     background: #fee2e2;
     color: #991b1b;
     border: 1px solid #fecaca;
+}
+
+/* Application Status Timeline */
+.application-timeline {
+    margin-top: 30px;
+    padding-top: 22px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.application-timeline h3 {
+    margin: 0 0 8px;
+    color: #1f2937;
+    font-size: 19px;
+}
+
+.timeline-description {
+    color: #64748b;
+    font-size: 13px;
+    margin-bottom: 22px;
+}
+
+.timeline-list {
+    position: relative;
+    margin-left: 8px;
+    padding-left: 25px;
+    border-left: 2px solid #cbd5e1;
+}
+
+.timeline-item {
+    position: relative;
+    padding: 0 0 25px 5px;
+}
+
+.timeline-item:last-child {
+    padding-bottom: 0;
+}
+
+.timeline-marker {
+    position: absolute;
+    left: -34px;
+    top: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #2563eb;
+    border: 3px solid #dbeafe;
+}
+
+.timeline-item.status-approved .timeline-marker {
+    background: #16a34a;
+    border-color: #dcfce7;
+}
+
+.timeline-item.status-returned .timeline-marker {
+    background: #d97706;
+    border-color: #fef3c7;
+}
+
+.timeline-item.status-rejected .timeline-marker {
+    background: #dc2626;
+    border-color: #fee2e2;
+}
+
+.timeline-card {
+    padding: 14px 16px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+.timeline-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 9px;
+}
+
+.timeline-status strong {
+    color: #1e293b;
+}
+
+.timeline-arrow {
+    color: #64748b;
+}
+
+.timeline-card p {
+    margin: 7px 0;
+    color: #475569;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.timeline-meta {
+    margin-top: 10px;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.timeline-empty {
+    padding: 16px;
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    border-radius: 8px;
+    color: #64748b;
+    font-size: 14px;
 }
 
 .application-actions {
@@ -284,9 +410,7 @@ $error = $error ?? '';
         <div class="info-item">
             <small>Date Submitted</small>
             <strong>
-                <?= !empty($application['submitted_at'])
-                    ? $escape($application['submitted_at'])
-                    : 'Not yet submitted' ?>
+                <?= $escape($submittedAtLabel) ?>
             </strong>
         </div>
 
@@ -303,6 +427,109 @@ $error = $error ?? '';
         </div>
 
     <?php endif; ?>
+
+    <!-- Application Status Timeline -->
+    <section class="application-timeline">
+
+        <h3>Application Status Timeline</h3>
+
+        <p class="timeline-description">
+            Track the status changes and review activities of your application.
+        </p>
+
+        <?php if (!empty($historyData)): ?>
+
+            <div class="timeline-list">
+
+                <?php foreach ($historyData as $entry): ?>
+
+                    <?php
+                    $previousStatus = strtolower(
+                        (string) ($entry['previous_status'] ?? '')
+                    );
+
+                    $newStatus = strtolower(
+                        (string) ($entry['new_status'] ?? '')
+                    );
+
+                    $previousLabel = $previousStatus !== ''
+                        ? ($statusLabels[$previousStatus]
+                            ?? ucfirst($previousStatus))
+                        : 'Application Created';
+
+                    $newLabel = $statusLabels[$newStatus]
+                        ?? ucfirst($newStatus);
+
+                    $changedBy = $entry['changed_by_username']
+                        ?? $entry['username']
+                        ?? $entry['email']
+                        ?? 'System';
+
+                    $changedAt = $entry['changed_at'] ?? '';
+                    $historyRemarks = $entry['remarks'] ?? '';
+                    ?>
+
+                    <div class="timeline-item status-<?= $escape($newStatus) ?>">
+
+                        <span class="timeline-marker"></span>
+
+                        <div class="timeline-card">
+
+                            <div class="timeline-status">
+
+                                <?php if ($previousStatus !== ''): ?>
+
+                                    <strong>
+                                        <?= $escape($previousLabel) ?>
+                                    </strong>
+
+                                    <span class="timeline-arrow">
+                                        &rarr;
+                                    </span>
+
+                                <?php endif; ?>
+
+                                <span class="status <?= $escape($newStatus) ?>">
+                                    <?= $escape($newLabel) ?>
+                                </span>
+
+                            </div>
+
+                            <p>
+                                <strong>Changed by:</strong>
+                                <?= $escape($changedBy) ?>
+                            </p>
+
+                            <?php if ($historyRemarks !== ''): ?>
+
+                                <p>
+                                    <strong>Remarks:</strong><br>
+                                    <?= nl2br($escape($historyRemarks)) ?>
+                                </p>
+
+                            <?php endif; ?>
+
+                            <div class="timeline-meta">
+                                <?= $escape($changedAt) ?>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                <?php endforeach; ?>
+
+            </div>
+
+        <?php else: ?>
+
+            <div class="timeline-empty">
+                No application history is available yet.
+            </div>
+
+        <?php endif; ?>
+
+    </section>
 
     <?php if ($canEdit): ?>
 

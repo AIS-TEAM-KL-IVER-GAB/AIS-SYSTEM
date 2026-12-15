@@ -40,6 +40,13 @@ class ProgramController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
             'department_id' => (int) ($_POST['department_id'] ?? 0),
             'program_code' => strtoupper(trim($_POST['program_code'] ?? '')),
@@ -107,6 +114,13 @@ class ProgramController extends \BaseController
             exit;
         }
 
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
             'department_id' => (int) ($_POST['department_id'] ?? 0),
             'program_code' => strtoupper(trim($_POST['program_code'] ?? '')),
@@ -150,6 +164,18 @@ class ProgramController extends \BaseController
     // Delete Existing Program
     public function delete(int $id): void
     {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Location: /AIS/programs');
+            exit;
+        }
+
+        // CSRF Protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         try {
             $program = $this->program->find($id);
 
@@ -200,7 +226,7 @@ class ProgramController extends \BaseController
 
             $username = $_SESSION['username'] ?? 'System';
 
-            $auditLog = new AuditLog();
+            $auditLog = new \AuditLog();
 
             $auditLog->log(
                 $userId,

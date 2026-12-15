@@ -1,4 +1,3 @@
-
 <?php
 
 class ClassScheduleController extends \BaseController
@@ -55,7 +54,9 @@ class ClassScheduleController extends \BaseController
         $this->view('class_schedules/create', [
             'sections' => $this->schedule->getSections(),
             'subjects' => $this->schedule->getSubjects(),
-            'faculty' => $this->schedule->getFaculty()
+            'faculty' => $this->schedule->getFaculty(),
+            'errors' => [],
+            'old' => []
         ]);
     }
 
@@ -70,14 +71,17 @@ class ClassScheduleController extends \BaseController
             return;
         }
 
-        $data = $this->getFormData();
-
-        if (!$this->validate($data)) {
-            echo "Invalid schedule information. Please check all fields and select at least one day.";
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
             return;
         }
 
-        if ($this->schedule->hasConflict(
+        $data = $this->getFormData();
+        $errors = $this->validateErrors($data);
+
+        if (empty($errors) && $this->schedule->hasConflict(
             $data['section_id'],
             $data['faculty_id'],
             $data['room'],
@@ -85,7 +89,18 @@ class ClassScheduleController extends \BaseController
             $data['start_time'],
             $data['end_time']
         )) {
-            echo "Schedule conflict detected. Please check section, faculty, room, selected days, and time.";
+            $errors['conflict'] = "Schedule conflict detected. Please check section, faculty, room, selected days, and time.";
+        }
+
+        if (!empty($errors)) {
+            http_response_code(422);
+            $this->view('class_schedules/create', [
+                'sections' => $this->schedule->getSections(),
+                'subjects' => $this->schedule->getSubjects(),
+                'faculty' => $this->schedule->getFaculty(),
+                'errors' => $errors,
+                'old' => $data
+            ]);
             return;
         }
 
@@ -123,7 +138,8 @@ class ClassScheduleController extends \BaseController
             'schedule' => $schedule,
             'sections' => $this->schedule->getSections(),
             'subjects' => $this->schedule->getSubjects(),
-            'faculty' => $this->schedule->getFaculty()
+            'faculty' => $this->schedule->getFaculty(),
+            'errors' => []
         ]);
     }
 
@@ -138,6 +154,13 @@ class ClassScheduleController extends \BaseController
             return;
         }
 
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
+            return;
+        }
+
         $id = (int) ($_GET['id'] ?? 0);
 
         $existing = $this->schedule->find($id);
@@ -149,13 +172,9 @@ class ClassScheduleController extends \BaseController
         }
 
         $data = $this->getFormData();
+        $errors = $this->validateErrors($data);
 
-        if (!$this->validate($data)) {
-            echo "Invalid schedule information. Please check all fields and select at least one day.";
-            return;
-        }
-
-        if ($this->schedule->hasConflict(
+        if (empty($errors) && $this->schedule->hasConflict(
             $data['section_id'],
             $data['faculty_id'],
             $data['room'],
@@ -164,7 +183,19 @@ class ClassScheduleController extends \BaseController
             $data['end_time'],
             $id
         )) {
-            echo "Schedule conflict detected. Please check section, faculty, room, selected days, and time.";
+            $errors['conflict'] = "Schedule conflict detected. Please check section, faculty, room, selected days, and time.";
+        }
+
+        if (!empty($errors)) {
+            http_response_code(422);
+            $formState = array_merge($existing, $data, ['schedule_id' => $id]);
+            $this->view('class_schedules/edit', [
+                'schedule' => $formState,
+                'sections' => $this->schedule->getSections(),
+                'subjects' => $this->schedule->getSubjects(),
+                'faculty' => $this->schedule->getFaculty(),
+                'errors' => $errors
+            ]);
             return;
         }
 
@@ -190,6 +221,13 @@ class ClassScheduleController extends \BaseController
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             http_response_code(405);
+            return;
+        }
+
+        // CSRF protection
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo "Invalid CSRF token.";
             return;
         }
 
@@ -259,15 +297,15 @@ class ClassScheduleController extends \BaseController
             'section_id' => (int) ($_POST['section_id'] ?? 0),
             'subject_id' => (int) ($_POST['subject_id'] ?? 0),
             'faculty_id' => (int) ($_POST['faculty_id'] ?? 0),
-            'room' => trim($_POST['room'] ?? ''),
+            'room' => trim((string) ($_POST['room'] ?? '')),
             'days' => $days,
-            'start_time' => trim($_POST['start_time'] ?? ''),
-            'end_time' => trim($_POST['end_time'] ?? '')
+            'start_time' => trim((string) ($_POST['start_time'] ?? '')),
+            'end_time' => trim((string) ($_POST['end_time'] ?? ''))
         ];
     }
 
-    // Validate schedule information
-    private function validate(array $data): bool
+    // Validate schedule information and return field-keyed messages
+    private function validateErrors(array $data): array
     {
         $allowedDays = [
             'Monday',
@@ -279,20 +317,37 @@ class ClassScheduleController extends \BaseController
             'Sunday'
         ];
 
-        if (
-            $data['section_id'] <= 0 ||
-            $data['subject_id'] <= 0 ||
-            $data['faculty_id'] <= 0 ||
-            empty($data['days']) ||
-            count(array_diff($data['days'], $allowedDays)) > 0 ||
-            $data['start_time'] === '' ||
-            $data['end_time'] === '' ||
-            $data['start_time'] >= $data['end_time']
-        ) {
-            return false;
+        $errors = [];
+
+        if ($data['section_id'] <= 0) {
+            $errors['section_id'] = 'Please select a section.';
         }
 
-        return true;
+        if ($data['subject_id'] <= 0) {
+            $errors['subject_id'] = 'Please select a subject.';
+        }
+
+        if ($data['faculty_id'] <= 0) {
+            $errors['faculty_id'] = 'Please select a faculty member.';
+        }
+
+        if (empty($data['days']) || count(array_diff($data['days'], $allowedDays)) > 0) {
+            $errors['days'] = 'Please select at least one valid day of the week.';
+        }
+
+        if ($data['start_time'] === '') {
+            $errors['start_time'] = 'Please enter a start time.';
+        }
+
+        if ($data['end_time'] === '') {
+            $errors['end_time'] = 'Please enter an end time.';
+        }
+
+        if ($data['start_time'] !== '' && $data['end_time'] !== '' && $data['start_time'] >= $data['end_time']) {
+            $errors['end_time'] = 'End time must be later than start time.';
+        }
+
+        return $errors;
     }
 
     // Build a readable schedule activity description
@@ -330,7 +385,7 @@ class ClassScheduleController extends \BaseController
 
             $username = $_SESSION['username'] ?? 'System';
 
-            $auditLog = new AuditLog();
+            $auditLog = new \AuditLog();
 
             $auditLog->log(
                 $userId,
@@ -340,7 +395,7 @@ class ClassScheduleController extends \BaseController
                 $description
             );
 
-        } catch (Throwable $auditError) {
+        } catch (\Throwable $auditError) {
             error_log(
                 'Class schedule audit error: ' .
                 $auditError->getMessage()

@@ -1,3 +1,4 @@
+
 <?php
 
 class SubjectController extends \BaseController
@@ -31,6 +32,18 @@ class SubjectController extends \BaseController
     // Store new subject
     public function store(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo 'Method Not Allowed.';
+            return;
+        }
+
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $data = [
             'subject_code' => trim($_POST['subject_code'] ?? ''),
             'subject_name' => trim($_POST['subject_name'] ?? ''),
@@ -61,7 +74,6 @@ class SubjectController extends \BaseController
             $this->buildSubjectDescription('Created subject', $data)
         );
 
-        // Redirect after successful save
         header('Location: /AIS/subjects');
         exit;
     }
@@ -88,6 +100,18 @@ class SubjectController extends \BaseController
     // Update subject
     public function update(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo 'Method Not Allowed.';
+            return;
+        }
+
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $id = (int) ($_POST['subject_id'] ?? 0);
 
         $data = [
@@ -137,6 +161,18 @@ class SubjectController extends \BaseController
     // Delete subject
     public function delete(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo 'Method Not Allowed.';
+            return;
+        }
+
+        if (!\Csrf::validate($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo 'Invalid CSRF token.';
+            return;
+        }
+
         $id = (int) ($_POST['subject_id'] ?? 0);
 
         if ($id <= 0) {

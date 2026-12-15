@@ -21,9 +21,47 @@ class ApplicantDocumentController extends \BaseController
     }
 
     /**
+     * Validate a positive integer input.
+     */
+    private function readPositiveInt(mixed $value): int
+    {
+        if (!is_string($value) && !is_int($value)) {
+            return 0;
+        }
+
+        if (is_string($value)) {
+            $value = trim($value);
+
+            if ($value === '' || !preg_match('/\A[0-9]+\z/D', $value)) {
+                return 0;
+            }
+        }
+
+        $validated = filter_var(
+            $value,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        return $validated === false ? 0 : $validated;
+    }
+
+    /**
+     * Validate CSRF tokens.
+     */
+    private function isValidCsrfToken(
+        mixed $submittedToken,
+        mixed $sessionToken
+    ): bool {
+        return is_string($submittedToken)
+            && is_string($sessionToken)
+            && preg_match('/\A[a-f0-9]{64}\z/D', $submittedToken) === 1
+            && preg_match('/\A[a-f0-9]{64}\z/D', $sessionToken) === 1
+            && hash_equals($sessionToken, $submittedToken);
+    }
+
+    /**
      * Check whether the application allows document uploads.
-     *
-     * Draft and Returned applications may upload or replace documents.
      */
     private function canEditDocuments(array $application): bool
     {
@@ -39,30 +77,28 @@ class ApplicantDocumentController extends \BaseController
      */
     public function index(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
         $userId = (int) ($_SESSION['user_id'] ?? 0);
-        $applicationId = (int) ($_GET['id'] ?? 0);
+        $applicationId = $this->readPositiveInt(
+            $_GET['id'] ?? null
+        );
 
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
-
-        if (
-            $applicationId <= 0 ||
-            !$this->documents->applicantOwnsApplication(
-                $applicationId,
-                $userId
-            )
-        ) {
+        if ($userId <= 0 || $applicationId <= 0) {
             http_response_code(404);
             exit('Application not found.');
         }
 
         try {
+            // Verify application ownership.
+            if (!$this->documents->applicantOwnsApplication(
+                $applicationId,
+                $userId
+            )) {
+                http_response_code(404);
+                exit('Application not found.');
+            }
+
             $application = $this->applicant->findApplication(
                 $applicationId
             );
@@ -79,13 +115,20 @@ class ApplicantDocumentController extends \BaseController
                 );
             }
 
-            $applicantType = $application['applicant_type'] ?? 'first_year';
+            $applicantType = $application['applicant_type']
+                ?? 'first_year';
 
             $requiredDocuments = $this->documents->getRequiredDocuments(
                 $applicantType
             );
 
-            if (empty($_SESSION['applicant_document_csrf'])) {
+            if (!isset($_SESSION['applicant_document_csrf'])
+                || !is_string($_SESSION['applicant_document_csrf'])
+                || preg_match(
+                    '/\A[a-f0-9]{64}\z/D',
+                    $_SESSION['applicant_document_csrf']
+                ) !== 1
+            ) {
                 $_SESSION['applicant_document_csrf'] =
                     bin2hex(random_bytes(32));
             }
@@ -94,7 +137,7 @@ class ApplicantDocumentController extends \BaseController
                 $applicationId
             );
 
-            // Show only the document types required for this applicant.
+            // Show only document types required for this applicant.
             $documentLabels = array_intersect_key(
                 self::DOCUMENT_LABELS,
                 array_flip($requiredDocuments)
@@ -116,8 +159,8 @@ class ApplicantDocumentController extends \BaseController
                 'uploadedDocuments' => $uploadedDocuments,
                 'documentLabels' => $documentLabels,
                 'csrfToken' => $_SESSION['applicant_document_csrf'],
-                'errors' => $errors,
-                'success' => $success
+                'errors' => is_array($errors) ? $errors : [],
+                'success' => is_string($success) ? $success : ''
             ]);
 
         } catch (Throwable $e) {
@@ -135,56 +178,65 @@ class ApplicantDocumentController extends \BaseController
      */
     public function upload(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        \AuthMiddleware::handle(7);
 
         $userId = (int) ($_SESSION['user_id'] ?? 0);
-
-        if ($userId <= 0) {
-            header('Location: /AIS/login');
-            exit;
-        }
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             http_response_code(405);
             exit('Method not allowed.');
         }
 
-        $applicationId = (int) ($_POST['application_id'] ?? 0);
-        $documentType = trim(
-            (string) ($_POST['document_type'] ?? '')
-        );
+        if ($userId <= 0) {
+            http_response_code(403);
+            exit('Unauthorized request.');
+        }
 
-        $submittedToken = $_POST['csrf_token'] ?? '';
-        $sessionToken = $_SESSION['applicant_document_csrf'] ?? '';
+        $submittedToken = $_POST['csrf_token'] ?? null;
+        $sessionToken = $_SESSION['applicant_document_csrf'] ?? null;
 
-        // CSRF validation.
-        if (
-            !is_string($submittedToken) ||
-            !is_string($sessionToken) ||
-            $sessionToken === '' ||
-            !hash_equals($sessionToken, $submittedToken)
-        ) {
+        if (!$this->isValidCsrfToken(
+            $submittedToken,
+            $sessionToken
+        )) {
             http_response_code(419);
             exit(
                 'Invalid or expired form token. Please refresh the page.'
             );
         }
 
-        // Verify application ownership.
-        if (
-            $applicationId <= 0 ||
-            !$this->documents->applicantOwnsApplication(
-                $applicationId,
-                $userId
-            )
-        ) {
-            http_response_code(404);
-            exit('Application not found.');
+        // Reject malformed application IDs instead of casting arrays.
+        $applicationId = $this->readPositiveInt(
+            $_POST['application_id'] ?? null
+        );
+
+        if ($applicationId <= 0) {
+            http_response_code(400);
+            exit('Invalid application information.');
         }
 
+        // Reject arrays and malformed document type values.
+        $rawDocumentType = $_POST['document_type'] ?? null;
+
+        if (!is_string($rawDocumentType)) {
+            $this->redirectWithError(
+                $applicationId,
+                'Invalid document type.'
+            );
+        }
+
+        $documentType = trim($rawDocumentType);
+
         try {
+            // Verify application ownership.
+            if (!$this->documents->applicantOwnsApplication(
+                $applicationId,
+                $userId
+            )) {
+                http_response_code(404);
+                exit('Application not found.');
+            }
+
             $application = $this->applicant->findApplication(
                 $applicationId
             );
@@ -221,19 +273,18 @@ class ApplicantDocumentController extends \BaseController
                 );
             }
 
-            // Missing, pending, and rejected documents may be uploaded.
-            // Approved documents cannot be replaced.
+            // Only missing or rejected documents may be uploaded.
             if (!$this->documents->canUpload(
                 $applicationId,
                 $documentType
             )) {
                 $this->redirectWithError(
                     $applicationId,
-                    'This document has already been approved and cannot be replaced.'
+                    'This document cannot be replaced because it is already pending review or approved.'
                 );
             }
 
-            // Check uploaded file.
+            // Validate uploaded file structure.
             if (
                 !isset($_FILES['document']) ||
                 !is_array($_FILES['document'])
@@ -248,14 +299,35 @@ class ApplicantDocumentController extends \BaseController
 
             $validation = $this->documents->validateUpload($file);
 
-            if (!$validation['valid']) {
+            if (
+                !is_array($validation) ||
+                empty($validation['valid'])
+            ) {
+                $message = is_array($validation)
+                    && isset($validation['message'])
+                    && is_string($validation['message'])
+                    ? $validation['message']
+                    : 'Invalid uploaded file.';
+
                 $this->redirectWithError(
                     $applicationId,
-                    $validation['message']
+                    $message
                 );
             }
 
-            // Store files outside the public directory.
+            // Ensure the validated extension and MIME type exist.
+            if (
+                !isset($validation['extension'], $validation['mime_type']) ||
+                !is_string($validation['extension']) ||
+                !is_string($validation['mime_type'])
+            ) {
+                $this->redirectWithError(
+                    $applicationId,
+                    'Invalid uploaded file.'
+                );
+            }
+
+            // Prepare private storage directory.
             $uploadDirectory = BASE_PATH
                 . '/storage/applicant_documents';
 
@@ -274,12 +346,27 @@ class ApplicantDocumentController extends \BaseController
                 );
             }
 
+            if (!is_writable($uploadDirectory)) {
+                $this->redirectWithError(
+                    $applicationId,
+                    'The upload directory is not available.'
+                );
+            }
+
+            /*
+             * Generate stored filename and replacement CSRF token
+             * before moving the uploaded file or inserting the DB row.
+             */
             $storedFilename = bin2hex(random_bytes(24))
                 . '.' . $validation['extension'];
 
-            $destination = $uploadDirectory
-                . '/' . $storedFilename;
+            $newCsrfToken = bin2hex(random_bytes(32));
 
+            $destination = $uploadDirectory
+                . DIRECTORY_SEPARATOR
+                . $storedFilename;
+
+            // Move uploaded file into private storage.
             if (!move_uploaded_file(
                 $file['tmp_name'],
                 $destination
@@ -290,79 +377,73 @@ class ApplicantDocumentController extends \BaseController
                 );
             }
 
+            /*
+             * Only database creation is inside this cleanup block.
+             * If insertion fails, remove the physical file.
+             */
             try {
                 $newDocumentId = $this->documents->create(
                     $applicationId,
                     $documentType,
-                    basename($file['name']),
+                    basename((string) $file['name']),
                     $storedFilename,
                     $validation['mime_type'],
                     (int) $file['size']
                 );
 
-                if ($newDocumentId <= 0) {
+                if (!is_int($newDocumentId) || $newDocumentId <= 0) {
                     throw new RuntimeException(
                         'Document record was not created.'
                     );
                 }
 
-                $this->recordApplicantDocumentAudit(
-                    $userId,
-                    'UPLOAD',
-                    'Applicant Documents',
-                    'Uploaded document: '
-                    . (self::DOCUMENT_LABELS[$documentType] ?? $documentType)
-                    . ', Application ID: ' . $applicationId
-                    . ', Document ID: ' . $newDocumentId
-                );
-
-                $_SESSION['applicant_document_success'] =
-                    'Document uploaded successfully. Your latest file is now pending Registrar review.';
-
-                // Rotate the upload CSRF token after successful upload.
-                $_SESSION['applicant_document_csrf'] =
-                    bin2hex(random_bytes(32));
-
-                header(
-                    'Location: /AIS/applicant-portal/application/documents?id='
-                    . $applicationId
-                );
-                exit;
-
             } catch (Throwable $e) {
-                // Remove the physical file if its database record failed.
-                if (is_file($destination)) {
-                    unlink($destination);
+                if (is_file($destination) && !unlink($destination)) {
+                    error_log(
+                        'Unable to remove uploaded file after database failure: '
+                        . $destination
+                    );
                 }
 
                 throw $e;
             }
 
-        } catch (RuntimeException $e) {
-            error_log(
-                'Applicant Document Upload Error: ' . $e->getMessage()
+            // Record activity after successful database insertion.
+            $this->recordApplicantDocumentAudit(
+                $userId,
+                'UPLOAD',
+                'Applicant Documents',
+                'Uploaded document: '
+                . self::DOCUMENT_LABELS[$documentType]
+                . ', Application ID: ' . $applicationId
+                . ', Document ID: ' . $newDocumentId
             );
 
-            $this->redirectWithError(
-                $applicationId,
-                $e->getMessage()
+            $_SESSION['applicant_document_success'] =
+                'Document uploaded successfully. Your latest file is now pending Registrar review.';
+
+            // Rotate the upload CSRF token after successful upload.
+            $_SESSION['applicant_document_csrf'] = $newCsrfToken;
+
+            header(
+                'Location: /AIS/applicant-portal/application/documents?id='
+                . $applicationId
             );
+            exit;
 
         } catch (Throwable $e) {
+            // Log technical details privately; never expose them to applicants.
             error_log(
                 'Applicant Document Upload Error: ' . $e->getMessage()
             );
 
             $this->redirectWithError(
                 $applicationId,
-                'Unable to save document information. Please try again.'
+                'Unable to upload your document. Please check the file and try again.'
             );
         }
     }
 
-    /**
-     * Redirect back to document upload page with an error.
-     */
     /**
      * Record applicant document activity.
      */
@@ -389,13 +470,17 @@ class ApplicantDocumentController extends \BaseController
                 $description
             );
 
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             error_log(
                 'Applicant Document Audit Error: '
                 . $e->getMessage()
             );
         }
     }
+
+    /**
+     * Redirect back to document upload page with an error.
+     */
     private function redirectWithError(
         int $applicationId,
         string $message
@@ -409,5 +494,3 @@ class ApplicantDocumentController extends \BaseController
         exit;
     }
 }
-
-

@@ -7,137 +7,295 @@ class GradeReportController extends \BaseController
 
     public function __construct()
     {
-        \AuthMiddleware::handle();
         $this->db = \Database::connect();
     }
 
+    /**
+     * Validate the logged-in user's role.
+     */
+    private function requireRoles(array $roles): int
+    {
+        \AuthMiddleware::handle();
+
+        $roleId = filter_var(
+            $_SESSION['role_id'] ?? null,
+            FILTER_VALIDATE_INT
+        );
+
+        if (
+            $roleId === false ||
+            !in_array($roleId, $roles, true)
+        ) {
+            http_response_code(403);
+            exit('Access denied.');
+        }
+
+        return $roleId;
+    }
+
+    /**
+     * Safely read an integer GET filter.
+     */
+    private function getFilter(string $field): int
+    {
+        $value = $_GET[$field] ?? '0';
+
+        if (!is_string($value) && !is_int($value)) {
+            http_response_code(400);
+            exit('Invalid report filter.');
+        }
+
+        $value = filter_var(
+            $value,
+            FILTER_VALIDATE_INT
+        );
+
+        if ($value === false || $value < 0) {
+            http_response_code(400);
+            exit('Invalid report filter.');
+        }
+
+        return $value;
+    }
+
+    /**
+     * Display grade report.
+     */
     public function index(): void
     {
-        $schoolYearId = (int) ($_GET['school_year_id'] ?? 0);
-        $semesterId = (int) ($_GET['semester_id'] ?? 0);
-        $programId = (int) ($_GET['program_id'] ?? 0);
+        $roleId = $this->requireRoles([1, 3, 4]);
 
-        // School years
+        $userId = null;
+
+        if ($roleId === 4) {
+            $userId = filter_var(
+                $_SESSION['user_id'] ?? null,
+                FILTER_VALIDATE_INT
+            );
+
+            if ($userId === false || $userId <= 0) {
+                http_response_code(403);
+                exit('Invalid user session.');
+            }
+        }
+
+        $schoolYearId = $this->getFilter('school_year_id');
+        $semesterId = $this->getFilter('semester_id');
+        $programId = $this->getFilter('program_id');
+
+        /*
+         * Load school years.
+         */
         $schoolYears = $this->db->query(
-            "SELECT school_year_id, school_year
+            "SELECT
+                school_year_id,
+                school_year
              FROM school_years
              ORDER BY school_year_id DESC"
         )->fetchAll(PDO::FETCH_ASSOC);
 
-        // Semesters
+        /*
+         * Load semesters.
+         */
         $semesters = $this->db->query(
-            "SELECT semester_id, semester_name, school_year_id
+            "SELECT
+                semester_id,
+                semester_name,
+                school_year_id
              FROM semesters
              ORDER BY semester_id ASC"
         )->fetchAll(PDO::FETCH_ASSOC);
 
-        // Programs
-        $programs = $this->db->query(
-            "SELECT program_id, program_code, program_name
-             FROM programs
-             WHERE program_status = 'active'
-             ORDER BY program_name ASC"
-        )->fetchAll(PDO::FETCH_ASSOC);
+        /*
+         * Load active programs.
+         *
+         * Faculty only receives program options connected
+         * to their assigned class schedules.
+         */
+        $programSql = "
+            SELECT DISTINCT
+                p.program_id,
+                p.program_code,
+                p.program_name
 
-        // Build filters
-        $conditions = [];
+            FROM programs p
+        ";
+
+        $programParams = [];
+
+        if ($roleId === 4) {
+            $programSql .= "
+                INNER JOIN sections sec
+                    ON sec.program_id = p.program_id
+
+                INNER JOIN class_schedules cs
+                    ON cs.section_id = sec.section_id
+
+                INNER JOIN faculty f
+                    ON f.faculty_id = cs.faculty_id
+
+                WHERE p.program_status = 'active'
+                  AND f.user_id = ?
+            ";
+
+            $programParams[] = $userId;
+        } else {
+            $programSql .= "
+                WHERE p.program_status = 'active'
+            ";
+        }
+
+        $programSql .= "
+            ORDER BY p.program_name ASC
+        ";
+
+        $programStmt = $this->db->prepare($programSql);
+        $programStmt->execute($programParams);
+
+        $programs = $programStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        /*
+         * Build report filters.
+         */
+        $conditions = [
+            "enrollments.enrollment_status = 'Approved'",
+            "grades.submission_status = 'Approved'"
+        ];
+
         $params = [];
 
         if ($schoolYearId > 0) {
-            $conditions[] = "semesters.school_year_id = ?";
+            $conditions[] = "
+                semesters.school_year_id = ?
+            ";
+
             $params[] = $schoolYearId;
         }
 
         if ($semesterId > 0) {
-            $conditions[] = "enrollments.semester_id = ?";
+            $conditions[] = "
+                enrollments.semester_id = ?
+            ";
+
             $params[] = $semesterId;
         }
 
         if ($programId > 0) {
-            $conditions[] = "sections.program_id = ?";
+            $conditions[] = "
+                sections.program_id = ?
+            ";
+
             $params[] = $programId;
         }
 
-        $where = '';
+        /*
+         * Faculty ownership restriction.
+         *
+         * The faculty member can only view grades for
+         * subjects assigned through class_schedules.
+         */
+        if ($roleId === 4) {
+            $conditions[] = "
+                EXISTS (
+                    SELECT 1
+                    FROM class_schedules cs
 
-        if (!empty($conditions)) {
-            $where = 'WHERE ' . implode(' AND ', $conditions);
+                    INNER JOIN faculty f
+                        ON cs.faculty_id = f.faculty_id
+
+                    WHERE f.user_id = ?
+                      AND cs.section_id = enrollments.section_id
+                      AND cs.subject_id =
+                          enrollment_details.subject_id
+                )
+            ";
+
+            $params[] = $userId;
         }
 
-        // Grade report query
-        $sql = "SELECT
-                    students.student_number,
-                    students.first_name,
-                    students.middle_name,
-                    students.last_name,
+        $where = 'WHERE ' . implode(' AND ', $conditions);
 
-                    programs.program_code,
-                    programs.program_name,
+        /*
+         * Grade report query.
+         */
+        $sql = "
+            SELECT
+                students.student_number,
+                students.first_name,
+                students.middle_name,
+                students.last_name,
 
-                    sections.section_code,
-                    sections.year_level,
+                programs.program_code,
+                programs.program_name,
 
-                    subjects.subject_code,
-                    subjects.subject_name,
-                    subjects.units,
+                sections.section_code,
+                sections.year_level,
 
-                    semesters.semester_name,
-                    school_years.school_year,
+                subjects.subject_code,
+                subjects.subject_name,
+                subjects.units,
 
-                    grades.prelim,
-                    grades.midterm,
-                    grades.final,
-                    grades.final_grade,
-                    grades.grade_figure,
-                    grades.remarks,
-                    grades.encoded_at
+                semesters.semester_name,
+                school_years.school_year,
 
-                FROM grades
+                grades.prelim,
+                grades.midterm,
+                grades.final,
+                grades.final_grade,
+                grades.grade_figure,
+                grades.remarks,
+                grades.encoded_at
 
-                INNER JOIN enrollment_details
-                    ON grades.enrollment_detail_id =
-                       enrollment_details.enrollment_detail_id
+            FROM grades
 
-                INNER JOIN enrollments
-                    ON enrollment_details.enrollment_id =
-                       enrollments.enrollment_id
+            INNER JOIN enrollment_details
+                ON grades.enrollment_detail_id =
+                   enrollment_details.enrollment_detail_id
 
-                INNER JOIN students
-                    ON enrollments.student_id =
-                       students.student_id
+            INNER JOIN enrollments
+                ON enrollment_details.enrollment_id =
+                   enrollments.enrollment_id
 
-                INNER JOIN sections
-                    ON enrollments.section_id =
-                       sections.section_id
+            INNER JOIN students
+                ON enrollments.student_id =
+                   students.student_id
 
-                INNER JOIN programs
-                    ON sections.program_id =
-                       programs.program_id
+            INNER JOIN sections
+                ON enrollments.section_id =
+                   sections.section_id
 
-                INNER JOIN subjects
-                    ON enrollment_details.subject_id =
-                       subjects.subject_id
+            INNER JOIN programs
+                ON sections.program_id =
+                   programs.program_id
 
-                INNER JOIN semesters
-                    ON enrollments.semester_id =
-                       semesters.semester_id
+            INNER JOIN subjects
+                ON enrollment_details.subject_id =
+                   subjects.subject_id
 
-                INNER JOIN school_years
-                    ON semesters.school_year_id =
-                       school_years.school_year_id
+            INNER JOIN semesters
+                ON enrollments.semester_id =
+                   semesters.semester_id
 
-                $where
+            INNER JOIN school_years
+                ON semesters.school_year_id =
+                   school_years.school_year_id
 
-                ORDER BY students.last_name ASC,
-                         students.first_name ASC,
-                         subjects.subject_code ASC";
+            $where
+
+            ORDER BY
+                students.last_name ASC,
+                students.first_name ASC,
+                subjects.subject_code ASC
+        ";
 
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
 
         $grades = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // Summary
+        /*
+         * Calculate report summary.
+         */
         $totalRecords = count($grades);
 
         $gradedRecords = 0;
@@ -159,17 +317,23 @@ class GradeReportController extends \BaseController
             }
         }
 
-        // Load view
+        /*
+         * Load report view.
+         */
         $this->view('reports/grades', [
             'title' => 'Grade Report',
+
             'schoolYears' => $schoolYears,
             'semesters' => $semesters,
             'programs' => $programs,
+
             'grades' => $grades,
+
             'totalRecords' => $totalRecords,
             'gradedRecords' => $gradedRecords,
             'passedRecords' => $passedRecords,
             'failedRecords' => $failedRecords,
+
             'selectedSchoolYear' => $schoolYearId,
             'selectedSemester' => $semesterId,
             'selectedProgram' => $programId
