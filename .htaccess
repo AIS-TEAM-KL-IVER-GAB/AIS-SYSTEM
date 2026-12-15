@@ -1,0 +1,4 @@
+# Send everything through /public (Laravel-style document root)
+RewriteEngine On
+RewriteRule ^$ public/ [L]
+RewriteRule (.*) public/$1 [L]

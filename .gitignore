@@ -1,0 +1,64 @@
+﻿
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Node.js dependencies and build files
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# PHP dependencies
+/vendor/
+
+# Database files and backups
+*.sql
+*.sql.gz
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.dump
+
+# Logs and temporary files
+*.log
+/tmp/
+/temp/
+
+# User uploads and private files
+/public/uploads/
+/uploads/
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration
+config.local.php
+database.local.php
+/config/config.php
+/config.php.bak
+
+# Allow database structure only
+!database/schema.sql
+
+# Local PHP runtime
+/tools/php/
+
+# Private student documents and classroom uploads
+/storage/app/*
+!/storage/app/.gitkeep
+
+# Private applicant documents
+/storage/applicant_documents/*
+!/storage/applicant_documents/.gitkeep
+
+# Local backup copies
+ApplicantDocumentReview.original.php
+/backup_csrf_enrollment_20261205/
+/backup_enrollment_dashboard_20261205/
